@@ -19,12 +19,12 @@ class RoomSightTest {
     private val roomSizes = listOf(BoardSize.SMALL, BoardSize.MEDIUM, BoardSize.LARGE, BoardSize.HUGE, BoardSize.GIANT)
 
     /**
-     * Rooms 3 to 7 and line cells 2 to 8 by seed; islands (as many as the size has) on odd seeds and
+     * Rooms 3 to 7 and line cells 2 to 8 by seed; islands ([testIslands] of the size) on odd seeds and
      * 0 to 2 extra portals.
      */
     private fun layout(size: BoardSize, seed: Int): BoardLayout {
         val geometry = geometries.getValue(size)
-        val islands = if (seed % 2 == 1) minOf(size.islands, BoardLayout.maxIslandCount(geometry)) else 0
+        val islands = if (seed % 2 == 1) minOf(size.testIslands, BoardLayout.maxIslandCount(geometry)) else 0
         val rooms = minOf(3 + seed % 5, BoardLayout.maxRoomCount(geometry, islands))
         return BoardLayout.generate(
             geometry, size.walls, size.wallMinLength, size.wallMaxLength, size.farCells, Random(seed),

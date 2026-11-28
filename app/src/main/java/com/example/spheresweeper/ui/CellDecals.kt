@@ -16,7 +16,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Paints the marks that sit on a cell: digits, the far ring, the line number and arrow (or the dash of
+ * Paints the marks that sit on a cell: digits, the far ring, the line number and arrow (or the 0 of
  * a line whose row holds no mine), the portal
  * mark, closed and open padlocks, flags, mines, the dot of a plain covered cell and the waves of an
  * ocean cell. The ball renderer and flat previews (such as a
@@ -143,7 +143,8 @@ class CellDecals(
         textPaint.getTextBounds(DIGITS[8], 0, 1, bounds)
         val inkHeight = max(1, bounds.height()).toFloat()
         textPaint.textSize = 100f * DIGIT_INK_HEIGHT / inkHeight
-        for (n in 1..MAX_NUMBER) {
+        // 0 is measured too: a line cell whose row holds no mine shows it.
+        for (n in 0..MAX_NUMBER) {
             val text = DIGITS[n]
             textPaint.getTextBounds(text, 0, text.length, bounds)
             digitX[n] = -(bounds.left + bounds.right) * 0.5f
@@ -197,11 +198,13 @@ class CellDecals(
     }
 
     /**
-     * Number [n] (1..[MAX_NUMBER]) of a line cell in the line colour (turquoise), scaled down so it stays
-     * clear of the arrow drawn by [drawLineArrow].
+     * Number [n] (0..[MAX_NUMBER]) of a line cell in the line colour (turquoise), scaled down so it stays
+     * clear of the arrow drawn by [drawLineArrow]. 0 is the number of a line whose row holds no mine; the
+     * caller draws it without the arrow, and it still differs from an empty plain cell, which shows
+     * nothing.
      */
     fun drawLineNumber(canvas: Canvas, n: Int, alpha: Float) {
-        if (n !in 1..MAX_NUMBER) return
+        if (n !in 0..MAX_NUMBER) return
         canvas.save()
         val s = lineScale[n]
         canvas.scale(s, s)
@@ -226,20 +229,6 @@ class CellDecals(
         canvas.drawPath(arrowPath, outlinePaint)
         iconPaint.color = MathUtils.withAlpha(palette.line, alpha)
         canvas.drawPath(arrowPath, iconPaint)
-    }
-
-    /**
-     * Line cell whose row holds no mine: a short horizontal dash in the line colour, dimmed, centred on
-     * the cell. It says "this line counts nothing" without a digit that could read as a neighbour count,
-     * and without the arrow, so no row is pointed at.
-     */
-    fun drawEmptyLine(canvas: Canvas, alpha: Float) {
-        iconStroke.color = decalOutline(alpha)
-        iconStroke.strokeWidth = EMPTY_LINE_STROKE + EMPTY_LINE_OUTLINE
-        canvas.drawLine(-EMPTY_LINE_HALF_LENGTH, 0f, EMPTY_LINE_HALF_LENGTH, 0f, iconStroke)
-        iconStroke.color = MathUtils.withAlpha(palette.line, alpha * EMPTY_LINE_ALPHA)
-        iconStroke.strokeWidth = EMPTY_LINE_STROKE
-        canvas.drawLine(-EMPTY_LINE_HALF_LENGTH, 0f, EMPTY_LINE_HALF_LENGTH, 0f, iconStroke)
     }
 
     /**
@@ -468,12 +457,6 @@ class CellDecals(
         private const val LINE_ARROW_BASE = 60f
         private const val LINE_ARROW_HALF_WIDTH = 30f
         private const val LINE_ARROW_OUTLINE = 9f
-
-        // Dash of a line cell whose row holds no mine (decal units), round caps, about a digit's width.
-        private const val EMPTY_LINE_HALF_LENGTH = 26f
-        private const val EMPTY_LINE_STROKE = 12f
-        private const val EMPTY_LINE_OUTLINE = 9f
-        private const val EMPTY_LINE_ALPHA = 0.75f
 
         // Padlock of a closed lock in decal units: body below, shackle above, the count inside the body.
         // It stays within the ring of a far cell; on line cells it shrinks to clear the arrow.

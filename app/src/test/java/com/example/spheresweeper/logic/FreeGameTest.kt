@@ -228,19 +228,35 @@ class FreeGameTest {
         }
     }
 
+    /**
+     * Free games and matches have no ocean: the whole sphere is one landmass, single-player games get
+     * exactly the size's [BoardSize.mines] and matches [FreeGame.MATCH_MINE_DENSITY] of every cell.
+     */
     @Test
-    fun freeGamesKeepTheOceanWithinTheFreeShare() {
+    fun freeGamesAndMatchesHaveNoOcean() {
         for (size in BoardSize.values()) {
-            if (size.islands == 0) continue
+            assertEquals("$size islands", 0, size.islands)
+            assertEquals("$size expected mines", size.mines, size.expectedMines)
+            val geometry = geometry(size)
             for (walls in listOf(true, false)) {
                 for (seed in 0L until 10L) {
                     val label = "$size walls=$walls seed=$seed"
-                    val drawn = FreeGame.draw(geometry(size), size, walls, Random(seed))
+                    val drawn = FreeGame.draw(geometry, size, walls, Random(seed))
                     val cells = drawn.layout.scopes.size
-                    val share = (cells - drawn.layout.presentCount).toDouble() / cells
-                    assertEquals("$label islands", size.islands, drawn.layout.islandCount)
-                    assertTrue("$label ocean share $share", share in BoardSize.OCEAN_SHARE)
+                    assertEquals("$label land", cells, drawn.layout.presentCount)
+                    assertEquals("$label islands", 1, drawn.layout.islandCount)
+                    assertEquals("$label portal pairs", size.portals, drawn.layout.portalPairCount)
+                    assertEquals("$label mines", size.mines, drawn.board.mineCount)
                 }
+                val match = FreeGame.draw(
+                    geometry, size, walls, Random(size.ordinal + 300L), mineDensity = FreeGame.MATCH_MINE_DENSITY,
+                )
+                val cells = match.layout.scopes.size
+                assertEquals("$size walls=$walls match land", cells, match.layout.presentCount)
+                assertEquals(
+                    "$size walls=$walls match mines", size.expectedMinesAt(FreeGame.MATCH_MINE_DENSITY),
+                    match.board.mineCount,
+                )
             }
         }
     }
@@ -286,6 +302,54 @@ class FreeGameTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun aSpecWithoutADensityUsesTheSizeDensity() {
+        for (size in BoardSize.values()) {
+            val spec = FreeGameSpec(size, 7L, 0, walls = false)
+            assertEquals("$size", size.mineDensity, spec.mineDensity, 0.0)
+            assertEquals("$size", spec, FreeGameSpec(size, 7L, 0, walls = false, mineDensity = size.mineDensity))
+            val drawn = FreeGame.draw(geometry(size), size, walls = true, seeds = Random(size.ordinal + 50L))
+            assertEquals("$size drawn density", size.mineDensity, drawn.spec.mineDensity, 0.0)
+            assertEquals("$size drawn mines", size.minesFor(drawn.layout), drawn.board.mineCount)
+            assertEquals("$size expected mines", size.expectedMines, size.expectedMinesAt(size.mineDensity))
+        }
+    }
+
+    /**
+     * A match board puts [FreeGame.MATCH_MINE_DENSITY] (a quarter) of its land under mines on every size,
+     * denser than the size's own density, and its spec rebuilds the same board.
+     */
+    @Test
+    fun matchSpecsUseTheMatchDensityAndRebuildIdentically() {
+        assertEquals(0.25, FreeGame.MATCH_MINE_DENSITY, 0.0)
+        for (size in BoardSize.values()) {
+            assertTrue("$size density below the match", size.mineDensity < FreeGame.MATCH_MINE_DENSITY)
+            for (walls in listOf(true, false)) {
+                val label = "$size walls=$walls"
+                val drawn = FreeGame.draw(
+                    geometry(size), size, walls, Random(size.ordinal * 5L + if (walls) 1 else 0),
+                    mineDensity = FreeGame.MATCH_MINE_DENSITY,
+                )
+                assertEquals("$label spec density", FreeGame.MATCH_MINE_DENSITY, drawn.spec.mineDensity, 0.0)
+                assertEquals("$label status", GameStatus.PLAYING, drawn.board.status)
+                val land = drawn.layout.presentCount
+                val mines = drawn.board.mineCount
+                assertEquals("$label mines", minesOnLand(FreeGame.MATCH_MINE_DENSITY, drawn.layout, size.locks), mines)
+                assertEquals("$label share of land", 0.25, mines.toDouble() / land, 0.5 / land + 1e-9)
+                assertSameGame(label, drawn, FreeGame.build(drawn.spec, geometry(size)))
+                assertSameGame("$label again", drawn, FreeGame.build(drawn.spec, geometry(size)))
+                val single = FreeGame.build(drawn.spec.copy(mineDensity = size.mineDensity), geometry(size))
+                assertEquals("$label same land", land, single.layout.presentCount)
+                assertTrue("$label denser than a single-player game", mines > single.board.mineCount)
+            }
+        }
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun aDensityOfAllTheLandIsRejected() {
+        FreeGameSpec(BoardSize.SMALL, 1L, rooms = 0, walls = false, mineDensity = 1.0)
     }
 
     @Test(expected = IllegalArgumentException::class)

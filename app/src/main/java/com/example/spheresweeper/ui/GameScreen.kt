@@ -850,7 +850,7 @@ private class QuestionIcon {
 
 /**
  * The help line under the ball: the controls, with the far cell tip only on boards that have far cells.
- * A match has its own controls: no automatic flags, and a flag claims a mine.
+ * A match has its own controls: a flag claims a mine, and holding a number claims the mines around it.
  */
 @Composable
 private fun hintText(vm: GameViewModel): String {

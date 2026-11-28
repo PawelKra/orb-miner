@@ -33,12 +33,12 @@ import kotlin.random.Random
  * Every cell is one flat-coloured polygon, lit as a whole (Lambert, specular and rim terms evaluated at
  * the cell centre) and outlined by a thin border. Digits, flags and mines are decals: they are drawn
  * in a local glyph space that a perspective matrix maps onto a square in the cell's tangent plane, so
- * they lie on the surface and rotate with the ball. Flags and mines keep a fixed frame on the ball.
- * Digits turn with the view: each frame their baseline snaps to the cell edge that is most horizontal
- * on screen, so they stay as upright as the cell shape allows. Far cells show their number in gold
+ * they lie on the surface and rotate with the ball. Digits, flags and mines turn with the view: each
+ * frame their baseline snaps to the cell edge that is most horizontal on screen, so they stay as
+ * upright as the cell shape allows. Far cells show their number in gold
  * inside a gold ring. Line cells show their number in turquoise with an arrow fixed on the ball that
  * points at the edge their row starts through; once revealed, a faint line runs through the row. A
- * revealed line cell whose row holds no mine shows only a turquoise dash: no arrow, no row line.
+ * revealed line cell whose row holds no mine shows only a turquoise 0: no arrow, no row line.
  * Walls are glowing lines along cell edges, drawn on top of the cells and the row lines.
  *
  * Ocean cells are water with a soft sheen, two short waves and no border; a heavy coastline runs along
@@ -577,7 +577,10 @@ class SphereRenderer(
         path.close()
     }
 
-    /** Decal in the cell's fixed model-space frame (flags, mines): it rotates together with the ball. */
+    /**
+     * Decal in the cell's fixed model-space frame (portal marks, covered dots, waves): it rotates together
+     * with the ball, so it suits only marks that look the same at any angle.
+     */
     private fun setupDecal(cell: Int): Boolean {
         val m = matrix
         val o = cell * 3
@@ -599,7 +602,7 @@ class SphereRenderer(
     }
 
     /**
-     * Decal aligned to the cell edge that is most horizontal on screen (digits). Must follow
+     * Decal aligned to the cell edge that is most horizontal on screen (digits, padlocks, flags, mines). Must follow
      * buildCellPath(cell), which fills the corner buffers. The previous choice is kept until another
      * edge is clearly more horizontal, so the digit does not flicker between two equally good edges.
      */
@@ -829,7 +832,7 @@ class SphereRenderer(
                     drawFarDecal(canvas, cell, n, decalAlpha)
                 } else if (line && layout != null) {
                     if (LineCells.showsEmptyRow(layout, board, cell)) {
-                        drawEmptyLineDecal(canvas, cell, decalAlpha)
+                        drawLineZeroDecal(canvas, cell, decalAlpha)
                     } else {
                         drawLineDecal(canvas, cell, n, layout.lineSide(cell), decalAlpha)
                     }
@@ -1162,12 +1165,12 @@ class SphereRenderer(
     }
 
     /**
-     * Line cell whose row holds no mine ([LineCells.showsEmptyRow]): a short dash in the line colour, upright
-     * like a digit, without the arrow.
+     * Line cell whose row holds no mine ([LineCells.showsEmptyRow]): a 0 in the line colour, upright like a
+     * digit and drawn like the number of [drawLineDecal], but without the arrow.
      */
-    private fun drawEmptyLineDecal(canvas: Canvas, cell: Int, alpha: Float) {
+    private fun drawLineZeroDecal(canvas: Canvas, cell: Int, alpha: Float) {
         if (alpha < MIN_DECAL_ALPHA || !setupAlignedDecal(cell)) return
-        onDecal(canvas) { decals.drawEmptyLine(canvas, alpha) }
+        onDecal(canvas) { decals.drawLineNumber(canvas, 0, alpha) }
     }
 
     /**
@@ -1205,15 +1208,15 @@ class SphereRenderer(
         onDecal(canvas) { decals.drawCoveredDot(canvas, fill, alpha) }
     }
 
-    /** Flag fixed on the ball, in the given pole and pennant colours. */
+    /** Flag in the given pole and pennant colours, upright like a digit. */
     private fun drawFlagDecal(canvas: Canvas, cell: Int, alpha: Float, poleColor: Int, pennantColor: Int) {
-        if (alpha < MIN_DECAL_ALPHA || !setupDecal(cell)) return
+        if (alpha < MIN_DECAL_ALPHA || !setupAlignedDecal(cell)) return
         onDecal(canvas) { decals.drawFlag(canvas, poleColor, pennantColor, alpha) }
     }
 
-    /** Mine fixed on the ball, in [color]. */
+    /** Mine in [color], upright like a digit, so that its highlight stays towards the light. */
     private fun drawMineDecal(canvas: Canvas, cell: Int, alpha: Float, color: Int) {
-        if (alpha < MIN_DECAL_ALPHA || !setupDecal(cell)) return
+        if (alpha < MIN_DECAL_ALPHA || !setupAlignedDecal(cell)) return
         onDecal(canvas) { decals.drawMine(canvas, color, alpha) }
     }
 
@@ -1405,7 +1408,10 @@ class SphereRenderer(
         drawUnitShader(canvas, explosionShader, x, y, r, r, fade * fade)
     }
 
-    /** Two expanding rings around the cell a hint revealed; they follow the cell while the ball turns. */
+    /**
+     * Two expanding rings around the cell a hint points at, covered at first and revealed while the rings
+     * play; they follow the cell while the ball turns.
+     */
     private fun drawHintPulse(canvas: Canvas, cell: Int, t: Float) {
         if (cell < 0 || cell >= cellCount || facing[cell] <= 0f) return
         val o = cell * 3

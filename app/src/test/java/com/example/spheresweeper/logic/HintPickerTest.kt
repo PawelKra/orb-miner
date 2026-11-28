@@ -3,6 +3,7 @@ package com.example.spheresweeper.logic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.random.Random
 
 /** Which cell a hint opens: wrong flags first, then covered safe cells, by contact and facing. */
 class HintPickerTest {
@@ -93,6 +94,53 @@ class HintPickerTest {
         for (cell in intArrayOf(5, 6, 7, 9, 10, 11)) board.reveal(cell)
         assertEquals(GameStatus.WON, board.status)
         assertEquals(-1, HintPicker.pick(board, row, towardsTheEnd))
+    }
+
+    /**
+     * Plays drawn free games (walls, rooms, far cells, line cells, portals, islands and locks) with hints
+     * alone, the way the game applies a hint: a picked flag goes, then the cell is revealed. Before some
+     * hints a wrong flag or a correct flag is placed. Every pick must be a present, covered safe cell
+     * (a flagged one while a wrong flag exists), and the reveal must open exactly that cell.
+     */
+    @Test
+    fun everyHintOnADrawnBoardOpensTheCoveredSafeCellItPicked() {
+        val sizes = listOf(BoardSize.SMALL, BoardSize.MEDIUM, BoardSize.LARGE, BoardSize.HUGE)
+        for (size in sizes) {
+            val geometry = SphereGeometry.build(size.frequency)
+            val facing: (Int) -> Float = { cell -> geometry.centers[cell * 3 + 2] }
+            for (walls in listOf(true, false)) {
+                val seeds = Random(size.ordinal * 31L + if (walls) 7 else 0)
+                val game = FreeGame.draw(geometry, size, walls, seeds)
+                val board = game.board
+                val moves = Random(size.ordinal * 101L + if (walls) 3 else 0)
+                var hints = 0
+                while (board.status == GameStatus.PLAYING) {
+                    val label = "$size walls=$walls hint $hints"
+                    val covered = (0 until board.cellCount).filter {
+                        board.isPresent(it) && !board.isRevealed(it) && !board.isFlagged(it) && !board.isDetonated(it)
+                    }
+                    when (moves.nextInt(4)) {
+                        0 -> covered.filter { !board.isMine(it) }.randomOrNull(moves)?.let { board.toggleFlag(it) }
+                        1 -> covered.filter { board.isMine(it) }.randomOrNull(moves)?.let { board.toggleFlag(it) }
+                    }
+                    val wrongFlags = (0 until board.cellCount).any { board.isFlagged(it) && !board.isMine(it) }
+                    val cell = HintPicker.pick(board, geometry.neighbors, facing)
+                    assertTrue("$label: a cell is picked", cell in 0 until board.cellCount)
+                    assertTrue("$label: $cell is present", board.isPresent(cell))
+                    assertTrue("$label: $cell is covered", !board.isRevealed(cell))
+                    assertTrue("$label: $cell is safe", !board.isMine(cell))
+                    assertEquals("$label: a wrong flag comes first", wrongFlags, board.isFlagged(cell))
+                    val revealedBefore = board.revealedCount
+                    if (board.isFlagged(cell)) board.toggleFlag(cell)
+                    val result = board.reveal(cell)
+                    assertTrue("$label: $result", result == MoveResult.REVEALED || result == MoveResult.WON)
+                    assertTrue("$label: $cell is revealed", board.isRevealed(cell))
+                    assertTrue("$label: the reveal opened cells", board.revealedCount > revealedBefore)
+                    hints++
+                }
+                assertEquals("$size walls=$walls", GameStatus.WON, board.status)
+            }
+        }
     }
 
     private companion object {

@@ -128,7 +128,7 @@ class RoomLockGenerationTest {
         for (size in listOf(BoardSize.SMALL, BoardSize.MEDIUM, BoardSize.LARGE, BoardSize.HUGE, BoardSize.GIANT)) {
             val geometry = geometries.getValue(size)
             for (extras in listOf(false, true)) {
-                val islands = if (extras) minOf(maxOf(size.islands, 2), BoardLayout.maxIslandCount(geometry)) else 0
+                val islands = if (extras) minOf(maxOf(size.testIslands, 2), BoardLayout.maxIslandCount(geometry)) else 0
                 val portals = if (extras) maxOf(size.portals, 1) else 0
                 for (seed in 1..300) {
                     val rooms = minOf(3 + seed % 5, BoardLayout.maxRoomCount(geometry, islands))
@@ -164,7 +164,9 @@ class RoomLockGenerationTest {
     /**
      * Boards without rooms, with locks that count the whole board, come out exactly as recorded: same
      * start, mines, thresholds, repairs, redraws and draws from the random source. Half of the cases
-     * use a quarter more mines than the size so that layouts are redrawn.
+     * use a quarter more mines than the size so that layouts are redrawn. The mine counts are those the
+     * cases were recorded with ([RECORDED_MINES]), so a change of [BoardSize.mines] leaves the check of
+     * the generator itself in place.
      */
     @Test
     fun boardsWithoutRoomsKeepTheirLayoutsWithLocks() {
@@ -202,7 +204,8 @@ class RoomLockGenerationTest {
             val layout = BoardLayout.generate(geometries.getValue(size), size, StableRandom(seed.toLong()))
             assertFalse(label, layout.hasRooms)
             val lockCount = if (crowd) 2 + seed % 3 else 2 + seed
-            val mineCount = if (crowd) size.minesFor(layout) * 5 / 4 else size.minesFor(layout)
+            val sizeMines = minesOnLand(RECORDED_MINES.getValue(size).toDouble() / size.cellCount, layout, size.locks)
+            val mineCount = if (crowd) sizeMines * 5 / 4 else sizeMines
             val random = StableRandom(seed + 70L)
             val generated = NoGuessGenerator.generate(layout, mineCount, random, lockCount)
             assertEquals("$label start", golden.start, generated.start)
@@ -212,5 +215,12 @@ class RoomLockGenerationTest {
             assertEquals("$label redraws", golden.redraws, generated.redraws)
             assertEquals("$label next draw", golden.next, random.nextLong())
         }
+    }
+
+    private companion object {
+        /** Mines on the whole sphere per size when [boardsWithoutRoomsKeepTheirLayoutsWithLocks] was recorded. */
+        val RECORDED_MINES = mapOf(
+            BoardSize.MEDIUM to 28, BoardSize.LARGE to 45, BoardSize.HUGE to 65, BoardSize.GIANT to 125,
+        )
     }
 }

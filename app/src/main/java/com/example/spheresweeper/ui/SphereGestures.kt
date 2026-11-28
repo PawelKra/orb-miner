@@ -31,6 +31,9 @@ import kotlin.math.sqrt
  *   still for [LONG_PRESS_MILLIS] toggles its flag.
  * - Both modes: holding a revealed number still for [LONG_PRESS_MILLIS] flags the covered cells of
  *   its scope when they must all be mines ([GameViewModel.longPress]).
+ * - Matches: when [GameViewModel.gestureEpoch] changes (a turn ends or the handoff is confirmed), a
+ *   running fling stops and the rest of the current gesture, until every finger is up, neither turns,
+ *   zooms nor taps; the next player's view stays as the turn set it.
  */
 class SphereInputController(
     private val vm: GameViewModel,
@@ -82,6 +85,8 @@ class SphereInputController(
             var multiTouch = false
             var lastMoveTime = downTime
             var finished = false
+            val epoch = vm.gestureEpoch
+            var stale = false
 
             try {
                 while (true) {
@@ -90,6 +95,30 @@ class SphereInputController(
                         if (remaining <= 0L) null else withTimeoutOrNull(remaining) { awaitPointerEvent() }
                     } else {
                         awaitPointerEvent()
+                    }
+
+                    if (!stale && vm.gestureEpoch != epoch) {
+                        // A match turn passed to the next player during this gesture.
+                        stale = true
+                        potentialTap = false
+                        dropHeldTap()
+                        clearVelocity()
+                    }
+                    if (stale) {
+                        // Swallow the rest of the gesture: no rotation, zoom, tap or fling.
+                        if (event == null) continue
+                        val staleChanges = event.changes
+                        var anyPressed = false
+                        for (index in staleChanges.indices) {
+                            val change = staleChanges[index]
+                            if (change.pressed) anyPressed = true
+                            change.consume()
+                        }
+                        if (!anyPressed) {
+                            finished = true
+                            break
+                        }
+                        continue
                     }
 
                     if (event == null) {
@@ -297,10 +326,13 @@ class SphereInputController(
     private fun startInertia(width: Int, height: Int) {
         inertiaJob?.cancel()
         if (width <= 0 || height <= 0) return
+        val epoch = vm.gestureEpoch
         inertiaJob = scope.launch {
             var last = withFrameNanos { it }
             while (true) {
                 val now = withFrameNanos { it }
+                // A match turn ended or was handed over: the spin must not turn the next player's view.
+                if (vm.gestureEpoch != epoch) break
                 val dt = ((now - last) / 1e9f).coerceIn(0f, 0.05f)
                 last = now
                 val vx = velocity[0]

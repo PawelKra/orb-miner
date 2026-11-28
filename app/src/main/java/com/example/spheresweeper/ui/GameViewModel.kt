@@ -1,6 +1,7 @@
 package com.example.spheresweeper.ui
 
 import android.app.Application
+import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -26,6 +27,7 @@ import com.example.spheresweeper.logic.GameStats
 import com.example.spheresweeper.logic.GameStatus
 import com.example.spheresweeper.logic.HintPicker
 import com.example.spheresweeper.logic.LevelSpec
+import com.example.spheresweeper.logic.MatchAction
 import com.example.spheresweeper.logic.MatchEngine
 import com.example.spheresweeper.logic.MatchMode
 import com.example.spheresweeper.logic.MatchMoveKind
@@ -36,6 +38,7 @@ import com.example.spheresweeper.logic.MinesweeperBoard
 import com.example.spheresweeper.logic.MoveResult
 import com.example.spheresweeper.logic.NoGuessGenerator
 import com.example.spheresweeper.logic.RecordResult
+import com.example.spheresweeper.logic.SaveBackup
 import com.example.spheresweeper.logic.SphereGeometry
 import com.example.spheresweeper.math.Quaternion
 import com.example.spheresweeper.ui.theme.GameTheme
@@ -48,7 +51,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import kotlin.math.acos
+import kotlin.math.pow
 import kotlin.math.sqrt
 
 enum class Screen { MENU, CAMPAIGN, GAME, HOW_TO, STATS }
@@ -110,11 +115,16 @@ sealed class GameConfig {
         }
 
         override val frequency: Int get() = size.frequency
-        override val mines: Int get() = size.expectedMines
+
+        /** A match board is mined at [FreeGame.MATCH_MINE_DENSITY], not at the free-game density. */
+        override val mines: Int get() = size.expectedMinesAt(FreeGame.MATCH_MINE_DENSITY)
         override val lives: Int get() = 1
         override val hints: Int get() = 0
     }
 }
+
+/** Outcome of an export or import of results through a file; see [GameViewModel.backupResult]. */
+enum class BackupResult { EXPORTED, EXPORT_FAILED, IMPORTED, IMPORT_FAILED, IMPORT_INVALID }
 
 /** Score change [points] of the move [id] of a war, made by [player]; see [GameViewModel.matchPoints]. */
 data class MatchPoints(val id: Int, val player: Int, val points: Int)
@@ -144,8 +154,24 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private var loadJob: Job? = null
     private var tickerJob: Job? = null
     private var focusJob: Job? = null
+
+    /** Waits [HINT_REVEAL_DELAY_MILLIS] after a hint, then reveals [pendingHintCell]; see [useHint]. */
+    private var hintJob: Job? = null
+
+    /** Covered cell a used hint points at and reveals once [hintJob] ends; -1 while no hint waits. */
+    private var pendingHintCell = -1
+
+    /** [gameId] of the game [pendingHintCell] belongs to. */
+    private var pendingHintGame = -1
     private val focusRotation = Quaternion()
     private val scratch = FloatArray(3)
+
+    /**
+     * Last view of each player of a match, the orientation and the zoom their last turn ended with; both
+     * hold the start view until that player's first turn ends. See [switchMatchView].
+     */
+    private val matchOrientations = Array(MatchEngine.PLAYERS) { Quaternion() }
+    private val matchZooms = FloatArray(MatchEngine.PLAYERS) { 1f }
 
     var screen by mutableStateOf(Screen.MENU)
         private set
@@ -218,7 +244,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     var effectStartNanos by mutableLongStateOf(0L)
         private set
 
-    /** Cell where a [SphereEffect.MINE_HIT] goes off or a [SphereEffect.HINT] points; -1 otherwise. */
+    /**
+     * Cell where a [SphereEffect.MINE_HIT] goes off or a [SphereEffect.HINT] points (a covered cell the
+     * hint reveals a moment later); -1 otherwise.
+     */
     var effectCell by mutableIntStateOf(-1)
         private set
 
@@ -283,6 +312,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
      * clears it the board takes no moves, so the player who just moved cannot move for the next one.
      */
     var handoffTo by mutableIntStateOf(-1)
+        private set
+
+    /**
+     * Grows by one when a turn of a match ends and when the next player confirms the handoff. The
+     * gesture handler ([SphereInputController]) stops a running fling and ignores the rest of a gesture
+     * that began under another value, so a spin of the last player cannot turn the next player's view.
+     * Read on every gesture event and inertia frame, so it is a plain field, not Compose state.
+     */
+    var gestureEpoch = 0
         private set
 
     /**
@@ -495,6 +533,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val walls = randomWalls
         val cached = geometryCache[forConfig.frequency]
         loadJob?.cancel()
+        cancelPendingHint()
         stopTimer()
         featureCards = null
         handoffTo = -1
@@ -554,6 +593,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun backToMenu() {
         loadJob?.cancel()
+        cancelPendingHint()
         stopTimer()
         screen = Screen.MENU
     }
@@ -561,6 +601,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     /** Leaves the game screen: to the campaign map after a level, to the menu after a free game. */
     fun exitGame() {
         loadJob?.cancel()
+        cancelPendingHint()
         stopTimer()
         screen = if (config is GameConfig.Level) Screen.CAMPAIGN else Screen.MENU
     }
@@ -612,6 +653,102 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * Outcome of the last export or import ([exportResults], [importResultsFrom]) not shown yet, or null.
+     * It lives here so a rotation while the file is written or read does not lose it; the menu shows it
+     * once and clears it with [clearBackupResult].
+     */
+    var backupResult by mutableStateOf<BackupResult?>(null)
+        private set
+
+    fun clearBackupResult() {
+        backupResult = null
+    }
+
+    /**
+     * Writes the stored results and settings ([SaveBackup.encode]) to the file at [uri] the player picked,
+     * off the main thread, then sets [backupResult]. Runs in the view model's scope, so a rotation does
+     * not stop it.
+     */
+    fun exportResults(uri: Uri) {
+        scope.launch {
+            val written = withContext(Dispatchers.IO) { writeBackup(uri) }
+            backupResult = if (written) BackupResult.EXPORTED else BackupResult.EXPORT_FAILED
+        }
+    }
+
+    /**
+     * Reads and decodes the backup file at [uri] off the main thread, joins it into the stored results
+     * ([importResults]) and sets [backupResult]. Runs in the view model's scope, so a rotation does not
+     * stop it.
+     */
+    fun importResultsFrom(uri: Uri) {
+        scope.launch {
+            val text = withContext(Dispatchers.IO) { readBackupText(uri) }
+            val backup = if (text != null) withContext(Dispatchers.Default) { SaveBackup.decode(text) } else null
+            if (backup != null) importResults(backup)
+            backupResult = when {
+                text == null -> BackupResult.IMPORT_FAILED
+                backup == null -> BackupResult.IMPORT_INVALID
+                else -> BackupResult.IMPORTED
+            }
+        }
+    }
+
+    /** Writes the stored results and settings to [uri]; false when the file cannot be written. Blocking. */
+    private fun writeBackup(uri: Uri): Boolean = try {
+        val bytes = prefs.snapshot().encode().toByteArray(Charsets.UTF_8)
+        val stream = getApplication<Application>().contentResolver.openOutputStream(uri)
+        stream?.use { it.write(bytes) }
+        stream != null
+    } catch (e: Exception) {
+        false
+    }
+
+    /**
+     * Text of the file at [uri] read as UTF-8, or null when it cannot be read or is larger than
+     * [MAX_BACKUP_BYTES], which no backup reaches. Blocking.
+     */
+    private fun readBackupText(uri: Uri): String? = try {
+        getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            var tooLarge = false
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                out.write(buffer, 0, read)
+                if (out.size() > MAX_BACKUP_BYTES) {
+                    tooLarge = true
+                    break
+                }
+            }
+            if (tooLarge) null else out.toString(Charsets.UTF_8.name())
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * Joins the results and settings read from a backup file into the stored ones ([SaveBackup.merge]),
+     * stores the outcome and reloads from it every result and setting the screens show. Main thread.
+     */
+    fun importResults(imported: SaveBackup) {
+        prefs.apply(SaveBackup.merge(prefs.snapshot(), imported))
+        flagByLongPress = prefs.flagByLongPress
+        hapticsEnabled = prefs.hapticsEnabled
+        theme = GameThemes.byId(prefs.themeId)
+        randomWalls = prefs.randomWalls
+        bestTimes.clear()
+        bestTimes.putAll(prefs.loadBestTimes())
+        progress = CampaignProgress.parse(prefs.campaignProgress)
+        stats = prefs.gameStats
+        matchMode = prefs.matchMode ?: MatchMode.TERRITORY
+        matchSize = prefs.matchSize ?: BoardSize.SMALL
+        matchMovesPerTurn = (prefs.matchMovesPerTurn ?: MatchEngine.DEFAULT_MOVES_PER_TURN)
+            .coerceIn(MatchEngine.MIN_MOVES_PER_TURN, MatchEngine.MAX_MOVES_PER_TURN)
+    }
+
+    /**
      * True while a match is under way: its board is on screen, a move has been made and the match has not
      * ended yet. Leaving or restarting the game then asks for confirmation first, since the match would be
      * lost. Reading it subscribes the caller to board changes.
@@ -623,19 +760,31 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             return screen == Screen.GAME && board != null && !loading && playerMoved && !m.isOver
         }
 
-    /** The next player has the phone: the board of the match takes moves again. */
+    /**
+     * The next player has the phone: the board of the match takes moves again. The ball stands on that
+     * player's last view ([switchMatchView] has turned it there behind the panel); should anything have
+     * moved it since, it is set there now, so every turn starts on the mover's own view.
+     */
     fun confirmHandoff() {
+        val player = handoffTo
         handoffTo = -1
+        if (player < 0 || match == null) return
+        gestureEpoch++
+        focusJob?.cancel()
+        focusJob = null
+        stepView(matchOrientations[player], matchZooms[player], 1f)
     }
 
     // ---------------------------------------------------------------- feature cards
 
     /**
      * Opens the cards of every feature of the current board and pauses a running timer. Does nothing
-     * when the board has no features or cards are already open.
+     * when the board has no features or cards are already open. A hint still waiting to reveal its cell
+     * reveals it first, so no move lands while the cards are open.
      */
     fun openFeatureHelp() {
         if (screen != Screen.GAME || loading || featureCards != null || boardFeatures.isEmpty()) return
+        if (pendingHintCell >= 0) revealPendingHint()
         featureCards = FeatureCards(boardFeatures, 0)
         pauseTimer()
     }
@@ -679,19 +828,24 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             return Feedback.NONE
         }
         highlightCell = -1
-        match?.let { return matchMove(it, cell, claim = false) }
+        match?.let { return matchMove(it, cell, MatchAction.REVEAL) }
+        // The player opens the cell a hint waits to reveal: the hint has nothing left to do.
+        if (cell == pendingHintCell) cancelPendingHint()
         return afterMove(b.reveal(cell), Feedback.NONE)
     }
 
     /**
      * Double tap: flag a covered cell, chord a revealed number. A double tap on another cell than the
      * highlighted one clears the highlight; on the highlighted cell only a chord that acts clears it.
-     * In a match a double tap on a covered cell claims it as a mine ([matchMove]); there are no chords.
+     * In a match a double tap claims a covered cell as a mine and chords a revealed number, each as one
+     * move of [matchMove].
      */
     fun doubleTap(cell: Int, forGame: Int): Feedback {
         val b = activeBoard(cell, forGame) ?: return Feedback.NONE
         if (cell != highlightCell) highlightCell = -1
-        match?.let { return if (b.isRevealed(cell)) Feedback.NONE else matchMove(it, cell, claim = true) }
+        match?.let {
+            return matchMove(it, cell, if (b.isRevealed(cell)) MatchAction.CHORD else MatchAction.CLAIM)
+        }
         return if (b.isRevealed(cell)) chordOn(b, cell) else toggleFlagOn(b, cell)
     }
 
@@ -700,13 +854,17 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
      * they must all be mines ([MinesweeperBoard.autoFlagCells]); otherwise nothing changes and the
      * result is [Feedback.REJECT], also for a closed lock. A revealed 0 is ignored without feedback.
      * On a covered cell it toggles the flag in long-press mode and does nothing in double-tap mode.
-     * In a match a long press in long-press mode claims a covered cell as a mine ([matchMove]); there
-     * are no automatic flags, since one gesture would make several moves.
+     * In a match the same gestures claim instead of flagging, each as one move of [matchMove]: all the
+     * mines a revealed number proves ([MatchEngine.autoClaim]), or a covered cell in long-press mode.
      */
     fun longPress(cell: Int, forGame: Int): Feedback {
         val b = activeBoard(cell, forGame) ?: return Feedback.NONE
         match?.let {
-            return if (!b.isRevealed(cell) && flagByLongPress) matchMove(it, cell, claim = true) else Feedback.NONE
+            if (b.isRevealed(cell)) {
+                if (b.isLockOpen(cell) && b.adjacentMines(cell) == 0) return Feedback.NONE
+                return matchMove(it, cell, MatchAction.AUTO_CLAIM, ignored = Feedback.REJECT)
+            }
+            return if (flagByLongPress) matchMove(it, cell, MatchAction.CLAIM) else Feedback.NONE
         }
         if (b.isRevealed(cell)) return autoFlagOn(b, cell)
         return if (flagByLongPress) toggleFlagOn(b, cell) else Feedback.NONE
@@ -718,46 +876,87 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
      * A revealed far cell chords only when the chord would reveal something ([MinesweeperBoard.canChord]:
      * as many known mines in its scope as its number and at least one covered cell without a flag).
      * Otherwise the tap switches the highlight of its scope on or off, like [singleTap] does. A tap on
-     * any other cell clears the highlight. In a match there are no chords: a tap on a revealed far cell
-     * switches its highlight, and a tap on a covered cell reveals it as a move of [matchMove].
+     * any other cell clears the highlight. In a match the reveal and the chord are each one move of
+     * [matchMove].
      */
     fun tapImmediate(cell: Int, forGame: Int): Feedback {
         val b = activeBoard(cell, forGame) ?: return Feedback.NONE
-        val m = match
-        if (m != null) {
-            if (b.isRevealed(cell)) {
-                if (isFarCell(cell)) toggleHighlight(cell)
-                return Feedback.NONE
-            }
-            highlightCell = -1
-            return matchMove(m, cell, claim = false)
-        }
         if (b.isRevealed(cell) && isFarCell(cell) && !b.canChord(cell)) {
             toggleHighlight(cell)
             return Feedback.NONE
         }
         if (cell != highlightCell) highlightCell = -1
-        return if (b.isRevealed(cell)) chordOn(b, cell) else afterMove(b.reveal(cell), Feedback.NONE)
+        match?.let {
+            return matchMove(it, cell, if (b.isRevealed(cell)) MatchAction.CHORD else MatchAction.REVEAL)
+        }
+        if (b.isRevealed(cell)) return chordOn(b, cell)
+        // The player opens the cell a hint waits to reveal: the hint has nothing left to do.
+        if (cell == pendingHintCell) cancelPendingHint()
+        return afterMove(b.reveal(cell), Feedback.NONE)
     }
 
     /**
-     * Opens a safe cell for the player, chosen by [HintPicker]: a flag on a safe cell first, so a wrong
-     * flag is always pointed out, otherwise a covered safe cell, preferring cells next to the revealed
-     * area and close to the front of the ball. A picked flag is removed before the cell is revealed. The
-     * ball then turns so the cell faces the player. Matches have no hints.
+     * Shows the player a safe cell, chosen by [HintPicker], and then opens it: a flag on a safe cell
+     * first, so a wrong flag is always pointed out, otherwise a covered safe cell, preferring cells next
+     * to the revealed area and close to the front of the ball.
+     *
+     * The press spends the hint and counts as the player's move (it starts the timer). A picked flag is
+     * removed at once. The ball turns so the cell faces the player, and the hint rings play on the cell
+     * while it is still covered, so they point at the cell to open, not at a cleared one. The cell is
+     * revealed [HINT_REVEAL_DELAY_MILLIS] later by [revealPendingHint].
+     *
+     * While the hint waits, another press of the hint button is ignored. A tap that reveals the same
+     * cell opens it at once and drops the wait ([singleTap], [tapImmediate]); any other move is played
+     * as usual, and the cell is still revealed afterwards unless the game is over by then or the cell
+     * got revealed or flagged meanwhile. A new board, a restart or leaving the game drops the wait
+     * ([cancelPendingHint]). Matches have no hints.
      */
     fun useHint(): Feedback {
         val b = board ?: return Feedback.NONE
         val g = geometry ?: return Feedback.NONE
         if (screen != Screen.GAME || b.status != GameStatus.PLAYING || hintsLeft <= 0) return Feedback.NONE
-        if (loading || featureCards != null || match != null) return Feedback.NONE
+        if (loading || featureCards != null || match != null || pendingHintCell >= 0) return Feedback.NONE
         val cell = HintPicker.pick(b, g.neighbors) { facing(g, it) }
         if (cell < 0) return Feedback.NONE
         hintsLeft--
         if (b.isFlagged(cell)) b.toggleFlag(cell)
+        onPlayerMove()
+        boardVersion++
         startEffect(SphereEffect.HINT, cell)
         focusOn(g, cell)
+        pendingHintCell = cell
+        pendingHintGame = gameId
+        hintJob = scope.launch {
+            delay(HINT_REVEAL_DELAY_MILLIS)
+            // Cleared first, so revealPendingHint does not cancel the job it runs in.
+            hintJob = null
+            revealPendingHint()
+        }
+        return Feedback.CHORD
+    }
+
+    /**
+     * Reveals the cell a hint waits on ([pendingHintCell]) and ends the wait. The cell is checked again
+     * first: nothing happens when the game is no longer the one of the hint, is loading or over, or the
+     * cell is no longer covered, is flagged or is a mine.
+     */
+    private fun revealPendingHint(): Feedback {
+        val cell = pendingHintCell
+        val forGame = pendingHintGame
+        cancelPendingHint()
+        val b = board ?: return Feedback.NONE
+        if (cell < 0 || cell >= b.cellCount || screen != Screen.GAME || forGame != gameId) return Feedback.NONE
+        if (loading || match != null || b.status != GameStatus.PLAYING) return Feedback.NONE
+        if (!b.isPresent(cell) || b.isRevealed(cell) || b.isFlagged(cell) || b.isMine(cell)) return Feedback.NONE
         return afterMove(b.reveal(cell), Feedback.CHORD)
+    }
+
+    /** Drops a hint that still waits to reveal its cell; the hint stays spent. */
+    private fun cancelPendingHint() {
+        hintJob?.cancel()
+        hintJob = null
+        pendingHintCell = -1
+        pendingHintGame = -1
     }
 
     /** How much [cell] faces the viewer in the current [orientation], in -1..1. */
@@ -827,15 +1026,22 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * One move of match [m] on [cell]: a reveal, or a claim of a mine when [claim] is true. A mine that
-     * goes off shakes the ball; the move that ends the match starts the confetti. In a war the points of
-     * the move go to [matchPoints]. After the last move of a turn the board waits behind the handoff
-     * panel for the next player ([handoffTo]). Moves of a match never start the timer, and a match never
-     * reaches [finishGame], so lives, hints, best times and statistics take no part.
+     * One move of match [m]: [action] on [cell] (a reveal, a claim of a mine, a chord or an auto claim).
+     * A move that does not apply changes nothing and gives [ignored]. A mine that goes off shakes the
+     * ball; the move that ends the match starts the confetti. In a war the points of the move go to
+     * [matchPoints]. After the last move of a turn the board waits behind the handoff panel for the next
+     * player ([handoffTo]), and the ball turns to that player's last view ([switchMatchView]). Moves of a
+     * match never start the timer, and a match never reaches [finishGame], so lives, hints, best times
+     * and statistics take no part.
      */
-    private fun matchMove(m: MatchEngine, cell: Int, claim: Boolean): Feedback {
-        val move = if (claim) m.claim(cell) else m.reveal(cell)
-        if (move.kind == MatchMoveKind.IGNORED) return Feedback.NONE
+    private fun matchMove(m: MatchEngine, cell: Int, action: MatchAction, ignored: Feedback = Feedback.NONE): Feedback {
+        val move = when (action) {
+            MatchAction.REVEAL -> m.reveal(cell)
+            MatchAction.CLAIM -> m.claim(cell)
+            MatchAction.CHORD -> m.chord(cell)
+            MatchAction.AUTO_CLAIM -> m.autoClaim(cell)
+        }
+        if (move.kind == MatchMoveKind.IGNORED) return ignored
         highlightCell = -1
         playerMoved = true
         if (m.rules is WarRules) {
@@ -847,13 +1053,69 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             startEffect(SphereEffect.WIN, -1)
         } else if (move.turnEnded) {
             handoffTo = m.currentPlayer
+            gestureEpoch++
+            switchMatchView(from = move.mover, to = m.currentPlayer)
         }
         return when (move.kind) {
             MatchMoveKind.EXPLOSION -> Feedback.EXPLOSION
             MatchMoveKind.MINE_FOUND -> Feedback.FLAG
             MatchMoveKind.WRONG_CLAIM -> Feedback.REJECT
-            MatchMoveKind.REVEAL, MatchMoveKind.IGNORED -> Feedback.NONE
+            MatchMoveKind.REVEAL -> if (action == MatchAction.CHORD) Feedback.CHORD else Feedback.NONE
+            MatchMoveKind.IGNORED -> ignored
         }
+    }
+
+    /**
+     * Keeps the view of player [from], whose turn has just ended, and turns the ball to the last view of
+     * player [to] over [VIEW_TURN_MILLIS]. The turn runs while the handoff panel is up: the board shows
+     * through its scrim, so the players see where the next turn starts, and the turn is over before the
+     * panel takes taps (it ignores them for its first 500 ms), so no move is made on a moving ball.
+     */
+    private fun switchMatchView(from: Int, to: Int) {
+        focusJob?.cancel()
+        focusJob = null
+        matchOrientations[from].set(orientation)
+        matchZooms[from] = zoom
+        val target = matchOrientations[to]
+        val targetZoom = matchZooms[to]
+        focusJob = scope.launch {
+            val start = SystemClock.uptimeMillis()
+            var done = 0f
+            while (true) {
+                val t = ((SystemClock.uptimeMillis() - start).toFloat() / VIEW_TURN_MILLIS).coerceIn(0f, 1f)
+                val eased = 1f - (1f - t) * (1f - t) * (1f - t)
+                // Share of the rest of the way this frame covers; the last frame lands on the view exactly.
+                val share = if (eased >= 1f) 1f else (eased - done) / (1f - done)
+                done = eased
+                stepView(target, targetZoom, share)
+                if (t >= 1f) break
+                delay(FRAME_MILLIS)
+            }
+        }
+    }
+
+    /**
+     * Turns and zooms the ball [share] (0..1) of the way from the current view to [target] at
+     * [targetZoom], along the shortest turn; a share of 1 sets that view exactly. Each step measures
+     * the rest of the way afresh, so a turn of the ball by touch meanwhile cannot make it miss the view.
+     */
+    private fun stepView(target: Quaternion, targetZoom: Float, share: Float) {
+        if (share >= 1f) {
+            orientation.set(target)
+            zoom = targetZoom
+            notifyOrientationChanged()
+            return
+        }
+        // Rotation from the current orientation to the target: target * conjugate(orientation).
+        val rest = focusRotation.set(orientation.w, -orientation.x, -orientation.y, -orientation.z)
+        rest.setMultiply(target, rest)
+        // q and -q are the same rotation; the one with w >= 0 is the shorter turn.
+        if (rest.w < 0f) rest.set(-rest.w, -rest.x, -rest.y, -rest.z)
+        val angle = 2f * acos(rest.w.coerceIn(-1f, 1f))
+        rest.setFromAxisAngle(rest.x, rest.y, rest.z, angle * share)
+        orientation.preMultiply(rest).normalize()
+        zoom *= (targetZoom / zoom).pow(share)
+        notifyOrientationChanged()
     }
 
     private fun toggleFlagOn(b: MinesweeperBoard, cell: Int): Feedback {
@@ -944,7 +1206,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             PreparedGame(game.layout, game.board, game.start, game.spec)
         }
         is GameConfig.Match -> {
-            val game = FreeGame.draw(g, forConfig.size, walls)
+            val game = FreeGame.draw(g, forConfig.size, walls, mineDensity = FreeGame.MATCH_MINE_DENSITY)
             PreparedGame(game.layout, game.board, game.start, null)
         }
         is GameConfig.Level -> {
@@ -956,8 +1218,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * Shows [game], built off the main thread by [loadGame] for the current [geometry] and [config].
      * Board and [gameId] change together, so moves meant for the old board are ignored. The ball
-     * turns at once so the start cell faces the player, and a hint pulse marks it; the board takes
-     * moves straight away. For a match the board comes with a new [MatchEngine], with player 1 to move.
+     * turns at once so the start cell faces the player; the board takes moves straight away. The start
+     * cell gets no pulse: the expanding rings belong to [useHint] alone, so they never mark a revealed
+     * cell the player did not ask a hint for. Any effect left from the previous board stops. For a match
+     * the board comes with a new [MatchEngine], with player 1 to move, at the default zoom; this start
+     * view becomes the last view of both players, so each player's first turn starts from it and no
+     * view of an earlier match is kept.
      */
     private fun newBoard(game: PreparedGame) {
         val g = geometry ?: return
@@ -984,7 +1250,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         gameId++
         boardVersion++
         focusOn(g, game.start, animate = false)
-        startEffect(SphereEffect.HINT, game.start)
+        if (match != null) {
+            zoom = 1f
+            for (player in 0 until MatchEngine.PLAYERS) {
+                matchOrientations[player].set(orientation)
+                matchZooms[player] = zoom
+            }
+        }
+        startEffect(SphereEffect.NONE, -1)
     }
 
     private fun startTimer() {
@@ -1116,8 +1389,17 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private companion object {
+        /** Largest file an import reads; a backup with the full game history stays far below it. */
+        const val MAX_BACKUP_BYTES = 2 * 1024 * 1024
+
         const val TICK_MILLIS = 100L
         const val FOCUS_MILLIS = 450f
+
+        /**
+         * How long the ball turns to the next player's view in a match; shorter than the time the
+         * handoff panel ignores taps (HANDOFF_ARM_MILLIS in GameScreen.kt), so the turn ends first.
+         */
+        const val VIEW_TURN_MILLIS = 400f
         const val FRAME_MILLIS = 16L
 
         /** How long a board kept in view may wait for the next one before the loading text replaces it. */
@@ -1125,5 +1407,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
         /** Cells closer than this to the view centre (radians) are not worth turning the ball for. */
         const val FOCUS_MIN_ANGLE = 0.35f
+
+        /**
+         * How long a hint shows its cell before revealing it: the ball's turn to the cell
+         * ([FOCUS_MILLIS], 450 ms) plus a beat of 350 ms in which the cell stands still in the middle
+         * of the view. By then the first hint ring (SphereRenderer, 1.4 s in all) has nearly faded on
+         * the covered cell; the rest plays on the revealed cell.
+         */
+        const val HINT_REVEAL_DELAY_MILLIS = 800L
     }
 }

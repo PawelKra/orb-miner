@@ -381,7 +381,8 @@ class WarRulesTest {
                     assertEquals("$label the mover scores", player, move.gainer)
                     val expected = when (move.kind) {
                         MatchMoveKind.REVEAL ->
-                            (if (board.isLockOpen(cell)) board.adjacentMines(cell) else 0) + move.cells.size - 1
+                            (if (board.isLockOpen(cell)) board.adjacentMines(cell) else 0) +
+                                minOf(move.cells.size - 1, WarRules.MAX_FLOOD_POINTS)
                         MatchMoveKind.MINE_FOUND -> 3
                         MatchMoveKind.WRONG_CLAIM -> -3
                         MatchMoveKind.EXPLOSION -> -5
@@ -401,7 +402,228 @@ class WarRulesTest {
         }
     }
 
+    /**
+     * Cells 1 and 8 show 2 for the mines on 2 and 3. Cell 8 touches nothing else, so it proves both mines;
+     * cell 1 also touches the zero 4, which floods 5. Cell 6 shows 1 for the mine on 7. Opened at 0, which
+     * reveals 0, 1 and 8; 2..7 are hidden, 4, 5 and 6 are safe.
+     */
+    private fun fanBoard(): MinesweeperBoard {
+        val neighbors = arrayOf(
+            intArrayOf(1, 8),
+            intArrayOf(0, 2, 3, 4),
+            intArrayOf(1, 8),
+            intArrayOf(1, 8),
+            intArrayOf(1, 5),
+            intArrayOf(4),
+            intArrayOf(7),
+            intArrayOf(6),
+            intArrayOf(0, 2, 3),
+        )
+        val board = MinesweeperBoard(neighbors, 3)
+        board.startWith(intArrayOf(2, 3, 7), 0)
+        return board
+    }
+
+    @Test
+    fun anAutoClaimGivesThreePointsPerMineInOneMove() {
+        val board = fanBoard()
+        val engine = war(board)
+        val move = engine.autoClaim(8)
+        assertEquals(MatchMoveKind.MINE_FOUND, move.kind)
+        assertEquals(0, move.gainer)
+        assertArrayEquals(intArrayOf(2, 3), move.cells)
+        assertEquals(2 * WarRules.MINE_FOUND_POINTS, move.points)
+        assertEquals(6, engine.score(0))
+        for (mine in intArrayOf(2, 3)) {
+            assertTrue("mine $mine found", engine.isFound(mine))
+            assertTrue("mine $mine flagged", board.isFlagged(mine))
+            assertEquals("mine $mine in the mover's colour", 0, engine.owner(mine))
+        }
+        assertEquals("one move for both mines", 4, engine.movesLeft)
+    }
+
+    @Test
+    fun aChordGivesOnePointPerRevealedCellAndNoNumbers() {
+        val board = fanBoard()
+        val engine = war(board)
+        engine.autoClaim(8) // 6
+        val move = engine.chord(1)
+        assertEquals(MatchMoveKind.REVEAL, move.kind)
+        assertArrayEquals("the zero 4 floods 5", intArrayOf(4, 5), move.cells)
+        // A reveal would add the 2 of cell 1; a chord counts only the cells it revealed.
+        assertEquals(2, move.points)
+        assertEquals(8, engine.score(0))
+        for (cell in intArrayOf(4, 5)) assertEquals("cell $cell", 0, engine.owner(cell))
+        assertEquals(3, engine.movesLeft)
+    }
+
+    @Test
+    fun aChordCountsTheNumbersItRevealsAsOneEach() {
+        val engine = war(rowBoard())
+        engine.claim(8) // 3
+        engine.reveal(9) // 1
+        val move = engine.chord(9) // 10 floods 11
+        assertArrayEquals(intArrayOf(10, 11), move.cells)
+        assertEquals(2, move.points)
+        engine.reveal(7) // 1
+        val left = engine.chord(7) // 6 floods 5, which shows 1
+        assertArrayEquals(intArrayOf(5, 6), left.cells)
+        assertEquals("the 1 on 5 counts as a cell, not as its number", 2, left.points)
+        assertEquals(9, engine.score(0))
+        assertTrue("the chord revealed the last safe cell", left.matchOver)
+        assertEquals(GameStatus.WON, engine.board.status)
+    }
+
+    @Test
+    fun aClosedLockTakesNoChordAndNoAutoClaimInAWar() {
+        // 3 and 5 show their numbers once 9 cells are revealed; the start reveals 4.
+        val locks = IntArray(ROW).also {
+            it[3] = 9
+            it[5] = 9
+        }
+        val board = rowBoard(locks)
+        val engine = war(board)
+        assertSame("the number of 3 is hidden", MatchMove.IGNORED, engine.autoClaim(3))
+        assertEquals("a hidden number scores nothing", 0, engine.reveal(5).points)
+        engine.claim(4) // 3
+        assertSame("the number of 5 is hidden", MatchMove.IGNORED, engine.chord(5))
+        assertEquals("ignored moves cost nothing", 3, engine.movesLeft)
+        assertEquals(3, engine.score(0))
+    }
+
+    @Test
+    fun gesturesThatChangeNothingCostNothing() {
+        val engine = war(rowBoard())
+        assertSame("the mine of 3 is not found", MatchMove.IGNORED, engine.chord(3))
+        assertSame("a zero", MatchMove.IGNORED, engine.autoClaim(0))
+        assertSame("a hidden cell", MatchMove.IGNORED, engine.chord(4))
+        engine.autoClaim(3) // 3
+        assertSame("the mine of 3 is found already", MatchMove.IGNORED, engine.autoClaim(3))
+        assertSame("nothing around 3 is left to reveal", MatchMove.IGNORED, engine.chord(3))
+        assertEquals(4, engine.movesLeft)
+        assertEquals(3, engine.score(0))
+    }
+
+    @Test
+    fun randomWarsWithChordsAndAutoClaimsScoreByTheRules() {
+        for (size in listOf(BoardSize.TINY, BoardSize.SMALL)) {
+            val geometry = SphereGeometry.build(size.frequency)
+            for (walls in listOf(true, false)) {
+                val label = "$size walls=$walls"
+                val game = FreeGame.draw(geometry, size, walls, Random(size.ordinal * 53L + if (walls) 1 else 0))
+                val board = game.board
+                val engine = war(board)
+                val picker = Random(size.ordinal * 61L + 3)
+                val totals = IntArray(MatchEngine.PLAYERS)
+                while (!engine.isOver) {
+                    val player = engine.currentPlayer
+                    val chords = (0 until board.cellCount).filter { board.canChord(it) }
+                    val claims = (0 until board.cellCount).filter { board.autoFlagCells(it)?.isNotEmpty() == true }
+                    val move = when {
+                        chords.isNotEmpty() && (claims.isEmpty() || picker.nextBoolean()) -> {
+                            val chord = engine.chord(chords[picker.nextInt(chords.size)])
+                            assertEquals("$label a chord reveals", MatchMoveKind.REVEAL, chord.kind)
+                            assertEquals(
+                                "$label a chord scores its cells",
+                                minOf(chord.cells.size, WarRules.MAX_FLOOD_POINTS),
+                                chord.points,
+                            )
+                            chord
+                        }
+                        claims.isNotEmpty() -> {
+                            val claim = engine.autoClaim(claims[picker.nextInt(claims.size)])
+                            assertEquals("$label an auto claim finds mines", MatchMoveKind.MINE_FOUND, claim.kind)
+                            assertEquals("$label 3 per mine", WarRules.MINE_FOUND_POINTS * claim.cells.size, claim.points)
+                            claim
+                        }
+                        else -> {
+                            // Nothing is certain from the numbers: reveal a safe cell to go on.
+                            val safe = (0 until board.cellCount).filter { engine.isHidden(it) && !board.isMine(it) }
+                            if (safe.isEmpty()) {
+                                engine.claim((0 until board.cellCount).first { engine.isHidden(it) })
+                            } else {
+                                engine.reveal(safe[picker.nextInt(safe.size)])
+                            }
+                        }
+                    }
+                    assertTrue("$label the move applies", move.kind != MatchMoveKind.IGNORED)
+                    assertEquals("$label mover", player, move.mover)
+                    assertEquals("$label the mover scores", player, move.gainer)
+                    totals[player] += move.points
+                    assertEquals("$label no mine goes off on the board", 0, board.detonatedCount)
+                    assertTrue("$label board never lost", board.status != GameStatus.LOST)
+                }
+                assertEquals("$label score of player 1", totals[0], engine.score(0))
+                assertEquals("$label score of player 2", totals[1], engine.score(1))
+            }
+        }
+    }
+
+    /**
+     * Cells 0..[length]-1 in a row with one mine on 1, opened at 0, which shows 1 and floods nothing.
+     * Cell 2 shows 1; 3 and every cell after it are zeros, so revealing any of them floods 2..[length]-1.
+     */
+    private fun longRowBoard(lockThresholds: IntArray? = null, length: Int = LONG_ROW): MinesweeperBoard {
+        val neighbors = Array(length) { cell -> listOf(cell - 1, cell + 1).filter { it in 0 until length }.toIntArray() }
+        val board = MinesweeperBoard(neighbors, 1, lockThresholds = lockThresholds)
+        board.startWith(intArrayOf(1), 0)
+        return board
+    }
+
+    @Test
+    fun aZeroFloodScoresAtMostTenPoints() {
+        val engine = war(longRowBoard())
+        val move = engine.reveal(LONG_ROW - 1)
+        assertEquals("18 cells revealed, 17 of them flooded", 18, move.cells.size)
+        assertEquals(WarRules.MAX_FLOOD_POINTS, move.points)
+        assertEquals(10, engine.score(0))
+        for (cell in move.cells) assertEquals("every flooded cell is the mover's", 0, engine.owner(cell))
+    }
+
+    @Test
+    fun theNumberOfTheRevealedCellCountsOnTopOfTheCappedFlood() {
+        // The zero on 19 spreads once 3 cells are revealed; the start reveals 1.
+        val locks = IntArray(LONG_ROW).also { it[LONG_ROW - 1] = 3 }
+        val engine = war(longRowBoard(locks))
+        val locked = engine.reveal(LONG_ROW - 1)
+        assertArrayEquals("a locked zero does not spread", intArrayOf(LONG_ROW - 1), locked.cells)
+        assertEquals(0, locked.points)
+        // Revealing the 1 on 2 opens the lock, and 19 floods 18..3: 1 for the number + 10 of 16.
+        val move = engine.reveal(2)
+        assertEquals(17, move.cells.size)
+        assertEquals(1 + WarRules.MAX_FLOOD_POINTS, move.points)
+        assertEquals(11, engine.score(0))
+    }
+
+    @Test
+    fun aChordScoresAtMostTenPoints() {
+        val engine = war(longRowBoard())
+        assertEquals(1, engine.reveal(2).points)
+        assertEquals(WarRules.MINE_FOUND_POINTS, engine.claim(1).points)
+        val move = engine.chord(2) // 3 floods 4..19
+        assertEquals(MatchMoveKind.REVEAL, move.kind)
+        assertEquals(17, move.cells.size)
+        assertEquals(WarRules.MAX_FLOOD_POINTS, move.points)
+        assertEquals(1 + 3 + 10, engine.score(0))
+        assertTrue("the chord revealed the last safe cell", move.matchOver)
+    }
+
+    @Test
+    fun theCapCutsOnlyFloodsOfMoreThanTenCells() {
+        // A row of n cells with the mine on 1: revealing the last cell floods 2..n-1, n - 3 other cells.
+        for ((length, expected) in listOf(12 to 9, 13 to 10, 14 to 10)) {
+            val engine = war(longRowBoard(length = length))
+            val move = engine.reveal(length - 1)
+            assertEquals("row of $length", length - 2, move.cells.size)
+            assertEquals("row of $length", expected, move.points)
+        }
+        assertEquals(9, WarRules.chordPoints(IntArray(9) { it + 3 }))
+        assertEquals(10, WarRules.chordPoints(IntArray(10) { it + 3 }))
+        assertEquals(10, WarRules.chordPoints(IntArray(11) { it + 3 }))
+    }
+
     private companion object {
         const val ROW = 12
+        const val LONG_ROW = 20
     }
 }

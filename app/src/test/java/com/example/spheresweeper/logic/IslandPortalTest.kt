@@ -214,15 +214,12 @@ class IslandPortalTest {
         for (size in BoardSize.values()) {
             val plain = layout(size, 1, 0, size.portals)
             assertEquals("$size without ocean", size.mines, size.minesFor(plain))
-            if (size.islands == 0) {
-                assertEquals("$size expected", size.mines, size.expectedMines)
-                continue
-            }
-            val expectedLand = Campaign.expectedLand(size.cellCount, BoardSize.OCEAN_SHARE)
-            assertEquals("$size expected", Math.round(size.mineDensity * expectedLand).toInt(), size.expectedMines)
+            assertEquals("$size expected", size.mines, size.expectedMines)
+            // On a layout with ocean the same density applies to the land only.
+            if (size.testIslands == 0) continue
             for (seed in 0 until 10) {
                 val label = "$size seed $seed"
-                val layout = layout(size, seed, size.islands, size.portals, BoardSize.OCEAN_SHARE)
+                val layout = layout(size, seed, size.testIslands, size.portals, BoardSize.OCEAN_SHARE)
                 val land = layout.presentCount
                 val mines = size.minesFor(layout)
                 assertEquals(label, size.mineDensity, mines.toDouble() / land, 0.5 / land + 1e-9)
@@ -235,7 +232,7 @@ class IslandPortalTest {
     fun maxMineCountIsTheGeneratorLimit() {
         val size = BoardSize.HUGE
         for (seed in 0 until 5) {
-            val layout = layout(size, seed, size.islands, size.portals)
+            val layout = layout(size, seed, size.testIslands, size.portals)
             val max = NoGuessGenerator.maxMineCount(layout, size.locks)
             assertTrue("seed $seed below the land", max < layout.presentCount)
             try {

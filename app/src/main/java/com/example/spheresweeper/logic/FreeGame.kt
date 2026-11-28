@@ -6,14 +6,22 @@ import kotlin.random.Random
 /**
  * Everything that fixes one free game: its [size], the [seed] of the [StableRandom] that draws the
  * layout and the mines, the room count passed to [BoardLayout.generate] ([rooms], which may be 0 after
- * failed draws with the size's rooms) and whether the board has walls ([walls]). [FreeGame.build] turns
- * the same spec into the same board. Without walls the board has no rooms either, since rooms are
- * separated by walls.
+ * failed draws with the size's rooms), whether the board has walls ([walls]) and the share of the land
+ * that holds a mine ([mineDensity]: the size's [BoardSize.mineDensity] for a single-player game,
+ * [FreeGame.MATCH_MINE_DENSITY] for a match). [FreeGame.build] turns the same spec into the same board.
+ * Without walls the board has no rooms either, since rooms are separated by walls.
  */
-data class FreeGameSpec(val size: BoardSize, val seed: Long, val rooms: Int, val walls: Boolean) {
+data class FreeGameSpec(
+    val size: BoardSize,
+    val seed: Long,
+    val rooms: Int,
+    val walls: Boolean,
+    val mineDensity: Double = size.mineDensity,
+) {
     init {
         require(rooms >= 0) { "negative room count $rooms" }
         require(walls || rooms == 0) { "a board without walls has no rooms, got $rooms" }
+        require(mineDensity > 0.0 && mineDensity < 1.0) { "mine density $mineDensity outside 0..1" }
     }
 }
 
@@ -35,14 +43,24 @@ object FreeGame {
     const val ATTEMPTS = 5
 
     /**
+     * Share of the land that holds a mine on a match board, whatever its size; denser than every
+     * [BoardSize.mineDensity], so a single first move rarely opens a large part of the board.
+     */
+    const val MATCH_MINE_DENSITY = 0.25
+
+    /**
      * Builds the game of [spec] on [geometry] (which must have the size's frequency). The ocean, rooms,
      * walls, portals, far cells, line cells, locks, the mines and the start cell all come from one
      * [StableRandom] seeded with [FreeGameSpec.seed], the same way [Campaign.buildLevel] builds a level,
-     * except that the ocean covers [BoardSize.OCEAN_SHARE] of the sphere.
+     * except that the ocean of a size with [BoardSize.islands] covers [BoardSize.OCEAN_SHARE] of the
+     * sphere. No size has islands, so a free board is the whole sphere and gets exactly [BoardSize.mines]
+     * at the size's own density.
      * [FreeGameSpec.walls] false leaves out the size's walls and its rooms; every other count of the
-     * size stays, and its locks then count the whole board. The mine count is [BoardSize.minesFor] of
-     * the built layout. A spec without rooms places the mines with `forbidEmptyLines` of
-     * [NoGuessGenerator.generate], so every line cell counts at least one mine in its row. A spec with
+     * size stays, and its locks then count the whole board. The mine count is [FreeGameSpec.mineDensity]
+     * of the land of the built layout ([minesOnLand] with the size's locks, the same as
+     * [BoardSize.minesFor] at the size's own density). A spec without rooms places the mines with
+     * `forbidEmptyLines` of [NoGuessGenerator.generate], so every line cell counts at least one mine in
+     * its row. A spec with
      * rooms places them without it: there a line cell stands at a passage, and a row without mines tells
      * the player that the way into the next room is clear.
      *
@@ -62,7 +80,7 @@ object FreeGame {
             geometry, if (spec.walls) size.walls else 0, size.wallMinLength, size.wallMaxLength, size.farCells,
             random, size.lineCells, size.islands, size.portals, spec.rooms, BoardSize.OCEAN_SHARE,
         )
-        val mines = size.minesFor(drawn)
+        val mines = minesOnLand(spec.mineDensity, drawn, size.locks)
         val generated = NoGuessGenerator.generate(
             drawn, mines, random, size.locks, forbidEmptyLines = spec.rooms == 0,
         )
@@ -76,15 +94,17 @@ object FreeGame {
     }
 
     /**
-     * A new free game of [size] on [geometry], with or without [walls]. Every attempt takes a new seed
-     * from [seeds] and calls [build]. Both generators can fail on a rare seed: [BoardLayout.generate]
+     * A new free game of [size] on [geometry], with or without [walls], with [mineDensity] of its land
+     * mined ([FreeGameSpec.mineDensity]; a match passes [MATCH_MINE_DENSITY]). Every attempt takes a new
+     * seed from [seeds] and calls [build]. Both generators can fail on a rare seed: [BoardLayout.generate]
      * when an island cannot be split into the asked rooms or no portal fits, [NoGuessGenerator.generate]
      * when it runs out of layouts. An attempt also fails when its board is not [GameStatus.PLAYING]
      * after the start: on a small board with few mines the start can reveal every safe cell, and such
      * a board is already [GameStatus.WON]. It fails too when its ocean has more than [maxOceanCells]
      * cells: [BoardLayout.generate] aims at [BoardSize.OCEAN_SHARE], but its islands can stop growing
      * before they reach the land it drew, which leaves more ocean. The check lives here, not in the
-     * layout, because campaign levels are drawn by the same layout code and must not change. A new seed
+     * layout, because campaign levels are drawn by the same layout code and must not change. A size
+     * without islands, which is every size now, has no ocean and always passes this check. A new seed
      * almost always succeeds, so a failure is retried up to [ATTEMPTS] times. Rooms cause most of these
      * failures, so after that the game is drawn without rooms (the size's walls, ocean, portals and
      * locks stay), again with up to [ATTEMPTS] seeds. A game without [walls] has no rooms from the first
@@ -92,15 +112,20 @@ object FreeGame {
      * last error on.
      *
      * The returned game is always [GameStatus.PLAYING] with at most [maxOceanCells] ocean cells, so it
-     * can start a [MatchEngine]. Its [PreparedFreeGame.spec] holds the seed and the room count of the
-     * attempt that succeeded, so [build] gives back the same game.
+     * can start a [MatchEngine]. Its [PreparedFreeGame.spec] holds the seed, the room count and the
+     * mine density of the attempt that succeeded, so [build] gives back the same game.
      *
      * @throws IllegalStateException or [IllegalArgumentException] with the error of the last attempt
      *   when every attempt fails; a board that is not in play or has too much ocean fails with
      *   [IllegalStateException].
      */
-    fun draw(geometry: SphereGeometry, size: BoardSize, walls: Boolean, seeds: Random = Random.Default): PreparedFreeGame =
-        draw(geometry, size, walls, seeds, ::build)
+    fun draw(
+        geometry: SphereGeometry,
+        size: BoardSize,
+        walls: Boolean,
+        seeds: Random = Random.Default,
+        mineDensity: Double = size.mineDensity,
+    ): PreparedFreeGame = draw(geometry, size, walls, seeds, mineDensity, ::build)
 
     /** [draw] with [builder] in place of [build], so tests can make attempts fail. */
     internal fun draw(
@@ -108,12 +133,13 @@ object FreeGame {
         size: BoardSize,
         walls: Boolean,
         seeds: Random,
+        mineDensity: Double = size.mineDensity,
         builder: (FreeGameSpec, SphereGeometry) -> PreparedFreeGame,
     ): PreparedFreeGame {
         var failure: RuntimeException? = null
         for (attempt in 0 until 2 * ATTEMPTS) {
             val rooms = if (walls && attempt < ATTEMPTS) size.rooms else 0
-            val spec = FreeGameSpec(size, seeds.nextLong(), rooms, walls)
+            val spec = FreeGameSpec(size, seeds.nextLong(), rooms, walls, mineDensity)
             try {
                 val game = builder(spec, geometry)
                 check(game.board.status == GameStatus.PLAYING) {
