@@ -16,11 +16,10 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Paints the marks that sit on a cell: digits, the far ring, the line number and arrow (or the 0 of
- * a line whose row holds no mine), the portal
- * mark, closed and open padlocks, flags, mines, the dot of a plain covered cell and the waves of an
- * ocean cell. The ball renderer and flat previews (such as a
- * legend of cell types) share it, so both show exactly the same drawings.
+ * Paints the marks that sit on a cell: digits, the far ring, the line number (0 included) and arrow,
+ * the portal mark, closed and open padlocks, flags, mines, the dot of a plain covered cell and the
+ * waves of an ocean cell. The ball renderer and flat previews (such as a legend of cell types) share
+ * it, so both show exactly the same drawings.
  *
  * Every draw function works in decal space, independent of any sphere or board:
  * - the origin is the cell centre, x points right and y points down;
@@ -199,9 +198,8 @@ class CellDecals(
 
     /**
      * Number [n] (0..[MAX_NUMBER]) of a line cell in the line colour (turquoise), scaled down so it stays
-     * clear of the arrow drawn by [drawLineArrow]. 0 is the number of a line whose row holds no mine; the
-     * caller draws it without the arrow, and it still differs from an empty plain cell, which shows
-     * nothing.
+     * clear of the arrow drawn by [drawLineArrow]. 0 is the number of a line whose row holds no mine; it
+     * keeps its arrow like any other line number, so it does not read as a plain cell.
      */
     fun drawLineNumber(canvas: Canvas, n: Int, alpha: Float) {
         if (n !in 0..MAX_NUMBER) return
