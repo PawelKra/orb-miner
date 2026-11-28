@@ -49,8 +49,9 @@ Dotknięcie działa tylko na polach z przodu kuli. Ruch palca dłuższy niż pr�
    Rząd przechodzi przez każdy sześciokąt na wprost, z boku na bok przeciwległy. Kończy się przed ścianą albo brzegiem lądu, na pięciokącie albo po `2·n` polach.
    Na planszy z pokojami pole liniowe stoi przy przejściu, a jego rząd biegnie przez przejście w głąb następnego pokoju.
    Po odkryciu pola liniowego cienka linia pokazuje jego rząd. Zero na takim polu odkrywa cały rząd.
+   Gdy w rzędzie nie ma min, pole pokazuje turkusowe 0 bez strzałki i bez linii rzędu.
 9. Ocean to ciemna woda na kuli. Pola oceanu nie biorą udziału w grze: nie mają min ani liczb, nie da się ich kliknąć i żadna liczba ich nie liczy.
-   Na planszy z oceanem ląd tworzy kilka wysp, a ocean zajmuje od 20 do 35% pól. Wyspy nigdy się nie stykają, łączą je tylko przeskoki.
+   Ocean występuje tylko w kampanii. Na planszy z oceanem ląd tworzy kilka wysp, a ocean zajmuje od 20 do 35% pól. Wyspy nigdy się nie stykają, łączą je tylko przeskoki.
 10. Przeskok to para odległych pól z takim samym znakiem w tym samym kolorze. Na zakrytym polu znak to pierścień z kropką, na odkrytym cienki pierścień przy brzegu.
     Oba pola przeskoku są dla siebie dodatkowymi sąsiadami: liczba każdego z nich liczy też drugie pole pary, a odkrywanie zer przechodzi przez przeskok. Na polach przeskoków nigdy nie ma min.
 11. Pole z kłódką ukrywa swoją liczbę. Licznik na kłódce mówi, ile pól musisz jeszcze odkryć, żeby kłódka się otworzyła.
@@ -74,19 +75,20 @@ Przycisk „?” w czasie gry pokazuje karty wszystkich typów pól bieżącej p
 
 ## Rozmiary planszy
 
-| Rozmiar | n | Pola | Miny | Życia | Podpowiedzi | Ściany (max długość) | Pola dalekiego zasięgu | Pola liniowe | Wyspy | Dodatkowe przeskoki | Kłódki | Pokoje |
-|---------|---|------|------|-------|-------------|----------------------|------------------------|--------------|-------|---------------------|--------|--------|
-| Tiny | 2 | 42 | 6 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Small | 3 | 92 | 14 | 1 | 1 | 2 (4) | 3 | 2 | 0 | 0 | 0 | 3 |
-| Medium | 4 | 162 | 28 | 2 | 1 | 3 (6) | 5 | 4 | 0 | 0 | 0 | 4 |
-| Large | 5 | 252 | 45 | 3 | 2 | 4 (8) | 8 | 6 | 0 | 1 | 2 | 6 |
-| Huge | 6 | 362 | 65 | 4 | 2 | 5 (10) | 11 | 8 | 2 | 1 | 3 | 8 |
-| Giant | 8 | 642 | 125 | 5 | 3 | 7 (14) | 18 | 12 | 3 | 2 | 5 | 11 |
+| Rozmiar | n | Pola | Miny | Gęstość min | Życia | Podpowiedzi | Ściany (max długość) | Pola dalekiego zasięgu | Pola liniowe | Pary przeskoków | Kłódki | Pokoje |
+|---------|---|------|------|-------------|-------|-------------|----------------------|------------------------|--------------|-----------------|--------|--------|
+| Tiny | 2 | 42 | 7 | 16,7% | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Small | 3 | 92 | 17 | 18,5% | 1 | 1 | 2 (4) | 3 | 2 | 0 | 0 | 3 |
+| Medium | 4 | 162 | 32 | 19,8% | 2 | 1 | 3 (6) | 5 | 4 | 0 | 0 | 4 |
+| Large | 5 | 252 | 53 | 21,0% | 3 | 2 | 4 (8) | 8 | 6 | 1 | 2 | 6 |
+| Huge | 6 | 362 | 80 | 22,1% | 4 | 2 | 5 (10) | 11 | 8 | 1 | 3 | 8 |
+| Giant | 8 | 642 | 145 | 22,6% | 5 | 3 | 7 (14) | 18 | 12 | 2 | 5 | 11 |
+| Mega | 9 | 812 | 187 | 23,0% | 6 | 3 | 8 (16) | 22 | 14 | 2 | 6 | 14 |
+| Gargantuan | 10 | 1002 | 235 | 23,5% | 7 | 4 | 9 (18) | 27 | 16 | 3 | 8 | 17 |
 
-Wyspy 0 oznaczają kulę bez oceanu. Kolumna „Pola” liczy też ocean.
-Kolumna „Miny” wyznacza gęstość min: liczbę min podzieloną przez liczbę wszystkich pól. Miny leżą tylko na lądzie.
-Na planszy z wyspami gra liczy miny od wylosowanego lądu przy tej samej gęstości. Min jest więc mniej, np. około 47 na Huge i 91 na Giant.
-Wyspy łączą przeskoki, o jedną parę mniej niż wysp. Kolumna „Dodatkowe przeskoki” podaje pary ponad te połączenia.
+Gra losowa nie ma oceanu: cała kula to ląd, a gra kładzie dokładnie tyle min, ile podaje kolumna „Miny”.
+Gęstość min to liczba min podzielona przez liczbę pól. Gra dla dwóch graczy używa tych samych rozmiarów, ale kładzie miny na 25% pól.
+Przeskoki łączą pary odległych pól tej samej kuli.
 Pokoje 0 oznaczają ląd bez pokoi. Z pokojami pola liniowe stoją tylko przy przejściach, a kłódki przy przejściach i przeskokach, więc gra stawia ich zwykle mniej, niż podaje tabela.
 
 Wszystkie te liczby zmienisz w jednym miejscu: `app/src/main/java/com/example/spheresweeper/logic/GameConstants.kt`.

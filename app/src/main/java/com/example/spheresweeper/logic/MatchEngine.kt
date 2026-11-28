@@ -2,13 +2,22 @@ package com.example.spheresweeper.logic
 
 /** What one move of a match did; see [MatchEngine]. */
 enum class MatchMoveKind {
-    /** The move did not apply: the match is over, or the cell is not hidden or not in play. */
+    /**
+     * The move did not apply and changed nothing: the match is over, the cell is not in play, or it does
+     * not suit the action (see [MatchAction]).
+     */
     IGNORED,
 
-    /** A safe cell revealed, with the cells its zero flood revealed. */
+    /**
+     * Safe cells revealed: one cell with its zero flood, or by a chord ([MatchAction.CHORD]) the hidden
+     * cells around a number with their floods.
+     */
     REVEAL,
 
-    /** A correct claim of a mine; the mine is marked as found. */
+    /**
+     * Correct claims of mines, marked as found: one mine, or by an auto claim ([MatchAction.AUTO_CLAIM])
+     * every mine a number proves.
+     */
     MINE_FOUND,
 
     /** A claim of a safe cell; the cell is revealed with its flood. */
@@ -16,6 +25,21 @@ enum class MatchMoveKind {
 
     /** A revealed mine; the mine is marked as found and the match goes on. */
     EXPLOSION,
+}
+
+/** What a player does in one move of a match; [MatchMoveKind] tells what came of it. */
+enum class MatchAction {
+    /** Reveal one hidden cell ([MatchEngine.reveal]). */
+    REVEAL,
+
+    /** Claim one hidden cell as a mine ([MatchEngine.claim]). */
+    CLAIM,
+
+    /** Reveal the hidden cells around a revealed number whose mines are all found ([MatchEngine.chord]). */
+    CHORD,
+
+    /** Claim every hidden cell around a revealed number that must all be mines ([MatchEngine.autoClaim]). */
+    AUTO_CLAIM,
 }
 
 /** Result of one move of a match. */
@@ -69,10 +93,17 @@ sealed class MatchRules {
     open fun isTieBreak(round: Int): Boolean = false
 
     /**
-     * Who gets the points of a move of [kind] by [mover] on [cell], how many, and who owns [cells], the
-     * cells the move revealed or marked as found. [board] is the state after the move.
+     * Who gets the points of a move of [kind] by [mover], made by [action] on [cell], how many, and who
+     * owns [cells], the cells the move revealed or marked as found. [board] is the state after the move.
      */
-    abstract fun award(kind: MatchMoveKind, mover: Int, cell: Int, cells: IntArray, board: MinesweeperBoard): MatchAward
+    abstract fun award(
+        action: MatchAction,
+        kind: MatchMoveKind,
+        mover: Int,
+        cell: Int,
+        cells: IntArray,
+        board: MinesweeperBoard,
+    ): MatchAward
 
     /** True when the match ends right after a move, whatever is left of the turn. */
     abstract fun endsAfterMove(engine: MatchEngine): Boolean
@@ -88,14 +119,17 @@ sealed class MatchRules {
  * 1. The board is a free-game board whose start area is already revealed. Those cells are neutral: they
  *    belong to no player.
  * 2. A turn is [movesPerTurn] moves, the same number for both players. A move is revealing a hidden cell
- *    ([MatchEngine.reveal]) or claiming a hidden cell as a mine ([MatchEngine.claim]). Player 0 moves
- *    first.
+ *    ([MatchEngine.reveal]), claiming a hidden cell as a mine ([MatchEngine.claim]), a chord on a revealed
+ *    number ([MatchEngine.chord]) or an auto claim on a revealed number ([MatchEngine.autoClaim]). Player
+ *    0 moves first.
  * 3. Revealing a safe cell gives the mover that cell and every cell the move revealed with it (the zero
  *    flood, and zeros that a lock opened by the move lets spread). These are found as the cells revealed
- *    after the move that were not revealed before it.
+ *    after the move that were not revealed before it. A chord gives the mover every cell it revealed in
+ *    the same way.
  * 4. A claim is checked at once. On a mine it is correct: the mover gets the mine, which is marked as
  *    found. On a safe cell it is wrong: the cell is revealed with its flood, and those cells go to the
- *    opponent.
+ *    opponent. An auto claim claims only cells that must be mines, so it is always correct: the mover
+ *    gets every one of them.
  * 5. Revealing a mine is an explosion. The match does not end: the mine goes to the opponent and is marked
  *    as found as well.
  * 6. A player's score is the number of cells they own; a mine counts 1 like any cell. The match ends as
@@ -116,7 +150,14 @@ class TerritoryRules(override val movesPerTurn: Int = MatchEngine.DEFAULT_MOVES_
 
     override fun movesInRound(round: Int): Int = movesPerTurn
 
-    override fun award(kind: MatchMoveKind, mover: Int, cell: Int, cells: IntArray, board: MinesweeperBoard): MatchAward =
+    override fun award(
+        action: MatchAction,
+        kind: MatchMoveKind,
+        mover: Int,
+        cell: Int,
+        cells: IntArray,
+        board: MinesweeperBoard,
+    ): MatchAward =
         when (kind) {
             MatchMoveKind.REVEAL, MatchMoveKind.MINE_FOUND -> MatchAward(mover, cells.size, mover)
             MatchMoveKind.WRONG_CLAIM, MatchMoveKind.EXPLOSION ->
@@ -135,17 +176,21 @@ class TerritoryRules(override val movesPerTurn: Int = MatchEngine.DEFAULT_MOVES_
  * score points for what their moves uncover. The higher score wins.
  *
  * 1. The board is a free-game board whose start area is already revealed and neutral.
- * 2. A move is revealing a hidden cell ([MatchEngine.reveal]) or claiming a hidden cell as a mine
- *    ([MatchEngine.claim]). Player 0 makes all of their [MOVES_PER_TURN] moves, then player 1 makes all
- *    of theirs.
+ * 2. A move is revealing a hidden cell ([MatchEngine.reveal]), claiming a hidden cell as a mine
+ *    ([MatchEngine.claim]), a chord on a revealed number ([MatchEngine.chord]) or an auto claim on a
+ *    revealed number ([MatchEngine.autoClaim]). Player 0 makes all of their [MOVES_PER_TURN] moves, then
+ *    player 1 makes all of theirs.
  * 3. Revealing a safe cell gives the mover the number of the cell (its [MinesweeperBoard.adjacentMines],
  *    0 for a zero) plus 1 for every other cell the move revealed with it: the zero flood, and zeros that
  *    a lock opened by the move lets spread. A revealed zero that floods n other cells gives n points, a
  *    number k that floods nothing gives k. A cell whose lock is still closed after the move hides its
- *    number, so it counts 0 for itself.
+ *    number, so it counts 0 for itself. A chord gives 1 for every cell it revealed, floods included, and
+ *    no numbers. The cells a move floods count at most [MAX_FLOOD_POINTS] per move: a reveal gives the
+ *    number of its cell plus at most [MAX_FLOOD_POINTS], a chord at most [MAX_FLOOD_POINTS] in all.
  * 4. A claim is checked at once. On a mine it is correct: [MINE_FOUND_POINTS] points, and the mine is
  *    marked as found. On a safe cell it is wrong: [WRONG_CLAIM_POINTS] points, and the cell is revealed
- *    with its flood, which gives no points.
+ *    with its flood, which gives no points. An auto claim is always correct and gives [MINE_FOUND_POINTS]
+ *    for every mine it claims.
  * 5. Revealing a mine is an explosion: [EXPLOSION_POINTS] points. The mine is marked as found, and the
  *    war goes on.
  * 6. After both players' moves the higher score wins. On equal scores each player makes one more move,
@@ -164,28 +209,45 @@ object WarRules : MatchRules() {
     const val WRONG_CLAIM_POINTS = -3
     const val EXPLOSION_POINTS = -5
 
+    /** Most points the flooded cells of one move give (rule 3); a reveal adds its own number on top. */
+    const val MAX_FLOOD_POINTS = 10
+
     override val movesPerTurn: Int get() = MOVES_PER_TURN
 
     override fun movesInRound(round: Int): Int = if (round == 0) MOVES_PER_TURN else TIE_BREAK_MOVES
 
     override fun isTieBreak(round: Int): Boolean = round > 0
 
-    override fun award(kind: MatchMoveKind, mover: Int, cell: Int, cells: IntArray, board: MinesweeperBoard): MatchAward =
+    override fun award(
+        action: MatchAction,
+        kind: MatchMoveKind,
+        mover: Int,
+        cell: Int,
+        cells: IntArray,
+        board: MinesweeperBoard,
+    ): MatchAward =
         when (kind) {
-            MatchMoveKind.REVEAL -> MatchAward(mover, revealPoints(board, cell, cells), mover)
-            MatchMoveKind.MINE_FOUND -> MatchAward(mover, MINE_FOUND_POINTS, mover)
+            MatchMoveKind.REVEAL -> {
+                val points = if (action == MatchAction.CHORD) chordPoints(cells) else revealPoints(board, cell, cells)
+                MatchAward(mover, points, mover)
+            }
+            MatchMoveKind.MINE_FOUND -> MatchAward(mover, MINE_FOUND_POINTS * cells.size, mover)
             MatchMoveKind.WRONG_CLAIM -> MatchAward(mover, WRONG_CLAIM_POINTS, MatchEngine.NO_OWNER)
             MatchMoveKind.EXPLOSION -> MatchAward(mover, EXPLOSION_POINTS, MatchEngine.NO_OWNER)
             MatchMoveKind.IGNORED -> throw IllegalArgumentException("an ignored move has no award")
         }
 
     /**
-     * Rule 3: the number of the revealed [cell] plus 1 for each other cell in [cells], which include it.
-     * The number counts only when the lock of [cell] is open on [board], the state after the move, so the
-     * points never tell a number the board still hides.
+     * Rule 3: the number of the revealed [cell] plus 1 for each other cell in [cells], which include it,
+     * those other cells counting at most [MAX_FLOOD_POINTS]. The number counts only when the lock of
+     * [cell] is open on [board], the state after the move, so the points never tell a number the board
+     * still hides.
      */
     fun revealPoints(board: MinesweeperBoard, cell: Int, cells: IntArray): Int =
-        (if (board.isLockOpen(cell)) board.adjacentMines(cell) else 0) + cells.size - 1
+        (if (board.isLockOpen(cell)) board.adjacentMines(cell) else 0) + minOf(cells.size - 1, MAX_FLOOD_POINTS)
+
+    /** Rule 3: 1 for each cell a chord revealed, [cells], at most [MAX_FLOOD_POINTS] in all. */
+    fun chordPoints(cells: IntArray): Int = minOf(cells.size, MAX_FLOOD_POINTS)
 
     /** Rule 7: the last safe cell is revealed, or nothing is left to reveal or to find. */
     override fun endsAfterMove(engine: MatchEngine): Boolean =
@@ -200,7 +262,9 @@ object WarRules : MatchRules() {
  * modes. The engine checks moves, keeps the turns, the scores and the owner of every cell.
  *
  * A turn is [MatchRules.movesInRound] moves; player 0 starts every round and player 1 ends it. A hidden
- * cell is a present cell that is neither revealed nor a found mine; only hidden cells take moves.
+ * cell is a present cell that is neither revealed nor a found mine. A reveal and a claim take a hidden
+ * cell; a chord and an auto claim take a revealed number and act on the hidden cells around it, all in
+ * one move.
  *
  * The engine never reveals a mine on [board]: a found mine, claimed or exploded, gets a flag there while
  * the board still takes flags, so numbers, chords and the renderer see it as a known mine and the board
@@ -291,9 +355,9 @@ class MatchEngine(val board: MinesweeperBoard, val rules: MatchRules = Territory
      */
     fun reveal(cell: Int): MatchMove {
         if (isOver || !isHidden(cell)) return MatchMove.IGNORED
-        if (board.isMine(cell)) return finish(MatchMoveKind.EXPLOSION, cell, takeMine(cell))
+        if (board.isMine(cell)) return finish(MatchAction.REVEAL, MatchMoveKind.EXPLOSION, cell, takeMine(cell))
         board.reveal(cell)
-        return finish(MatchMoveKind.REVEAL, cell, takeRevealed())
+        return finish(MatchAction.REVEAL, MatchMoveKind.REVEAL, cell, takeRevealed())
     }
 
     /**
@@ -302,9 +366,49 @@ class MatchEngine(val board: MinesweeperBoard, val rules: MatchRules = Territory
      */
     fun claim(cell: Int): MatchMove {
         if (isOver || !isHidden(cell)) return MatchMove.IGNORED
-        if (board.isMine(cell)) return finish(MatchMoveKind.MINE_FOUND, cell, takeMine(cell))
+        if (board.isMine(cell)) return finish(MatchAction.CLAIM, MatchMoveKind.MINE_FOUND, cell, takeMine(cell))
         board.reveal(cell)
-        return finish(MatchMoveKind.WRONG_CLAIM, cell, takeRevealed())
+        return finish(MatchAction.CLAIM, MatchMoveKind.WRONG_CLAIM, cell, takeRevealed())
+    }
+
+    /**
+     * The current player chords on the revealed number [cell]: when the found mines around it are as many
+     * as its number, every other hidden cell around it is revealed with its flood, in one move of kind
+     * [MatchMoveKind.REVEAL]. Ignored when the match is over, the lock of [cell] is closed, the found
+     * mines around it are not as many as its number, or nothing around it is left to reveal
+     * ([MinesweeperBoard.canChord]).
+     *
+     * Found mines are the only flags of a match and they are all mines, so the cells a chord reveals are
+     * always safe. Should a cell it would reveal still hold a mine (a board flagged outside the engine),
+     * the chord is ignored and the board stays as it was, since the board would lose a life.
+     */
+    fun chord(cell: Int): MatchMove {
+        if (isOver || cell !in 0 until cellCount || !board.canChord(cell)) return MatchMove.IGNORED
+        for (nb in board.neighbors[cell]) {
+            if (!board.isRevealed(nb) && !board.isFlagged(nb) && !board.isDetonated(nb) && board.isMine(nb)) {
+                return MatchMove.IGNORED
+            }
+        }
+        board.chord(cell)
+        return finish(MatchAction.CHORD, MatchMoveKind.REVEAL, cell, takeRevealed())
+    }
+
+    /**
+     * The current player claims, in one move, every hidden cell around the revealed number [cell] when
+     * they must all be mines ([MinesweeperBoard.autoFlagCells]): the hidden cells and the found mines
+     * around it are as many as its number. Each one is marked as found, as by a correct [claim]; the move
+     * is of kind [MatchMoveKind.MINE_FOUND] and its cells are those mines. Ignored when the match is over,
+     * the lock of [cell] is closed, the number gives no such certainty, or no hidden cell is around it.
+     */
+    fun autoClaim(cell: Int): MatchMove {
+        if (isOver || cell !in 0 until cellCount) return MatchMove.IGNORED
+        val mines = board.autoFlagCells(cell) ?: return MatchMove.IGNORED
+        if (mines.isEmpty()) return MatchMove.IGNORED
+        // The number proves every one of them a mine; a cell that is not one leaves the board as it was.
+        for (mine in mines) if (!isHidden(mine) || !board.isMine(mine)) return MatchMove.IGNORED
+        for (mine in mines) takeMine(mine)
+        mines.sort()
+        return finish(MatchAction.AUTO_CLAIM, MatchMoveKind.MINE_FOUND, cell, mines)
     }
 
     /** Marks the mine [cell] as found and flags it while the board takes flags; returns the cells taken. */
@@ -334,9 +438,9 @@ class MatchEngine(val board: MinesweeperBoard, val rules: MatchRules = Territory
     }
 
     /** Scores the move, counts it against the turn and passes the turn on after its last move. */
-    private fun finish(kind: MatchMoveKind, cell: Int, cells: IntArray): MatchMove {
+    private fun finish(action: MatchAction, kind: MatchMoveKind, cell: Int, cells: IntArray): MatchMove {
         val mover = currentPlayer
-        val award = rules.award(kind, mover, cell, cells, board)
+        val award = rules.award(action, kind, mover, cell, cells, board)
         scores[award.player] += award.points
         if (award.owner != NO_OWNER) for (taken in cells) owners[taken] = award.owner
         fun result(turnEnded: Boolean) =

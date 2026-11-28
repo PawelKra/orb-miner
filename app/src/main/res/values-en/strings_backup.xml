@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="backup_title">Results backup</string>
+    <string name="backup_desc">Save best times, stars, statistics and settings to a file. Load it after you reinstall the game.</string>
+    <string name="backup_export">Export results</string>
+    <string name="backup_import">Import results</string>
+    <string name="backup_file_name">sphere-sweeper-results-%1$s.txt</string>
+    <string name="backup_export_done">Results saved to the file</string>
+    <string name="backup_export_failed">Could not save the file</string>
+    <string name="backup_import_done">Results loaded from the file</string>
+    <string name="backup_import_failed">Could not read the file</string>
+    <string name="backup_import_invalid">This is not a results file of this game</string>
+</resources>

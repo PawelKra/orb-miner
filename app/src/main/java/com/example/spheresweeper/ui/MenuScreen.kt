@@ -1,5 +1,8 @@
 package com.example.spheresweeper.ui
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -71,6 +74,7 @@ import com.example.spheresweeper.logic.Campaign
 import com.example.spheresweeper.logic.CampaignProgress
 import com.example.spheresweeper.logic.MatchEngine
 import com.example.spheresweeper.logic.MatchMode
+import com.example.spheresweeper.logic.SaveBackup
 import com.example.spheresweeper.logic.SphereGeometry
 import com.example.spheresweeper.math.Quaternion
 import com.example.spheresweeper.ui.theme.GameTheme
@@ -79,6 +83,9 @@ import com.example.spheresweeper.ui.theme.LocalGameTheme
 import com.example.spheresweeper.ui.theme.UiPalette
 import com.example.spheresweeper.ui.theme.numberTextStyle
 import com.example.spheresweeper.ui.theme.themeColors
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -86,6 +93,29 @@ import kotlin.math.sin
 @Composable
 fun MenuScreen(vm: GameViewModel) {
     val orbGeometry = remember { vm.geometryFor(BoardSize.SMALL) }
+    val context = LocalContext.current
+
+    // The file pickers of the results backup. They are registered here, above the split into the
+    // landscape and portrait layouts, so a launcher keeps its saved key when the phone rotates while a
+    // picker is open, and the picked file still reaches it. The file work runs in the view model.
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) vm.exportResults(uri)
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importResultsFrom(uri)
+    }
+    val onExport: () -> Unit = {
+        val date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        exportLauncher.launch(context.getString(R.string.backup_file_name, date))
+    }
+    val onImport: () -> Unit = { importLauncher.launch(arrayOf("text/plain", "*/*")) }
+    val backupResult = vm.backupResult
+    LaunchedEffect(backupResult) {
+        if (backupResult != null) {
+            Toast.makeText(context, backupMessageRes(backupResult), Toast.LENGTH_SHORT).show()
+            vm.clearBackupResult()
+        }
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val landscape = maxWidth > maxHeight
@@ -109,7 +139,7 @@ fun MenuScreen(vm: GameViewModel) {
                 ) {
                     MenuHeader(orbGeometry, orbSize = 140.dp)
                     Spacer(Modifier.height(20.dp))
-                    SettingsSection(vm)
+                    SettingsSection(vm, onExport, onImport)
                 }
                 Column(
                     modifier = Modifier
@@ -156,7 +186,7 @@ fun MenuScreen(vm: GameViewModel) {
                     Spacer(Modifier.height(24.dp))
                     MatchSection(vm)
                     Spacer(Modifier.height(24.dp))
-                    SettingsSection(vm)
+                    SettingsSection(vm, onExport, onImport)
                     Spacer(Modifier.height(12.dp))
                 }
             }
@@ -748,8 +778,12 @@ private fun HexBadge(accent: Color, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Settings, the theme choice and the results backup. [onExport] and [onImport] open the file pickers
+ * that [MenuScreen] registers.
+ */
 @Composable
-private fun ColumnScope.SettingsSection(vm: GameViewModel) {
+private fun ColumnScope.SettingsSection(vm: GameViewModel, onExport: () -> Unit, onImport: () -> Unit) {
     SectionTitle(stringResource(R.string.settings_title))
     SettingRow(
         title = stringResource(R.string.setting_long_press),
@@ -766,6 +800,57 @@ private fun ColumnScope.SettingsSection(vm: GameViewModel) {
     )
     Spacer(Modifier.height(16.dp))
     ThemePicker(selected = vm.theme, onSelect = { vm.updateTheme(it) })
+    Spacer(Modifier.height(16.dp))
+    BackupButtons(onExport, onImport)
+}
+
+/**
+ * Export and import of results and settings through a text file the player picks with the system file
+ * picker, so they survive uninstalling the app. [onExport] and [onImport] open the pickers; the view
+ * model writes or reads the file off the main thread and merges an import into the stored results
+ * ([SaveBackup.merge]), and [MenuScreen] shows a short message about how it went.
+ */
+@Composable
+private fun BackupButtons(onExport: () -> Unit, onImport: () -> Unit) {
+    val colors = themeColors
+    Text(
+        text = stringResource(R.string.backup_title),
+        style = MaterialTheme.typography.titleMedium,
+        color = colors.textPrimary,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp),
+    )
+    Text(
+        text = stringResource(R.string.backup_desc),
+        style = MaterialTheme.typography.bodySmall,
+        color = colors.textSecondary,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, bottom = 8.dp),
+    )
+    GlowTextButton(
+        text = stringResource(R.string.backup_export),
+        onClick = onExport,
+        modifier = Modifier.fillMaxWidth(),
+        primary = false,
+    )
+    Spacer(Modifier.height(10.dp))
+    GlowTextButton(
+        text = stringResource(R.string.backup_import),
+        onClick = onImport,
+        modifier = Modifier.fillMaxWidth(),
+        primary = false,
+    )
+}
+
+/** Message the menu shows for [result]. */
+private fun backupMessageRes(result: BackupResult): Int = when (result) {
+    BackupResult.EXPORTED -> R.string.backup_export_done
+    BackupResult.EXPORT_FAILED -> R.string.backup_export_failed
+    BackupResult.IMPORTED -> R.string.backup_import_done
+    BackupResult.IMPORT_FAILED -> R.string.backup_import_failed
+    BackupResult.IMPORT_INVALID -> R.string.backup_import_invalid
 }
 
 /**

@@ -49,7 +49,7 @@ class RoomLayoutTest {
     fun zeroOrOneRoomKeepsTheLayoutAndTheDraws() {
         for (size in BoardSize.values()) {
             val geometry = geometries.getValue(size)
-            val islandOptions = listOf(0, minOf(size.islands, BoardLayout.maxIslandCount(geometry))).distinct()
+            val islandOptions = listOf(0, minOf(size.testIslands, BoardLayout.maxIslandCount(geometry))).distinct()
             for (islands in islandOptions) {
                 for (seed in 0 until 8) {
                     val label = "$size islands $islands seed $seed"

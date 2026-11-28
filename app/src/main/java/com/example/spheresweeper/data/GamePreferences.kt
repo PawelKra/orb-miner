@@ -6,6 +6,7 @@ import androidx.core.content.edit
 import com.example.spheresweeper.logic.BoardSize
 import com.example.spheresweeper.logic.GameStats
 import com.example.spheresweeper.logic.MatchMode
+import com.example.spheresweeper.logic.SaveBackup
 
 /** Settings, best times and campaign progress stored locally in SharedPreferences. */
 class GamePreferences(context: Context) {
@@ -86,6 +87,41 @@ class GamePreferences(context: Context) {
             if (best != null) result[size] = best
         }
         return result
+    }
+
+    /** Every stored result and setting, for an export file; settings never chosen give their defaults. */
+    fun snapshot(): SaveBackup = SaveBackup(
+        bestTimes = loadBestTimes(),
+        campaignProgress = campaignProgress,
+        gameStats = prefs.getString(KEY_GAME_STATS, null),
+        themeId = themeId,
+        flagByLongPress = flagByLongPress,
+        hapticsEnabled = hapticsEnabled,
+        randomWalls = randomWalls,
+        matchSize = matchSize,
+        matchMovesPerTurn = matchMovesPerTurn,
+        matchMode = matchMode,
+    )
+
+    /**
+     * Stores every field [backup] carries, in one edit, overwriting the stored value; fields it does not
+     * carry stay as they are. Best times are written as given, so merge them first ([SaveBackup.merge]).
+     */
+    fun apply(backup: SaveBackup) {
+        prefs.edit {
+            for ((size, millis) in backup.bestTimes) {
+                if (millis > 0L) putLong(bestKey(size), millis)
+            }
+            backup.campaignProgress?.let { putString(KEY_CAMPAIGN_PROGRESS, it) }
+            backup.gameStats?.let { putString(KEY_GAME_STATS, GameStats.parse(it).serialize()) }
+            backup.themeId?.let { putString(KEY_THEME, it) }
+            backup.flagByLongPress?.let { putBoolean(KEY_FLAG_BY_LONG_PRESS, it) }
+            backup.hapticsEnabled?.let { putBoolean(KEY_HAPTICS, it) }
+            backup.randomWalls?.let { putBoolean(KEY_RANDOM_WALLS, it) }
+            backup.matchSize?.let { putString(KEY_MATCH_SIZE, it.name) }
+            backup.matchMovesPerTurn?.let { putInt(KEY_MATCH_MOVES, it) }
+            backup.matchMode?.let { putString(KEY_MATCH_MODE, it.name) }
+        }
     }
 
     private fun bestKey(size: BoardSize): String = KEY_BEST_PREFIX + size.name

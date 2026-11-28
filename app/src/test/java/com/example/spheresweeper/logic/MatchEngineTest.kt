@@ -309,6 +309,207 @@ class MatchEngineTest {
         }
     }
 
+    /**
+     * Cells 1 and 8 show 2 for the mines on 2 and 3. Cell 8 touches nothing else, so it proves both mines;
+     * cell 1 also touches the zero 4, which floods 5. Cell 6 shows 1 for the mine on 7. Opened at 0, which
+     * reveals 0, 1 and 8; 2..7 are hidden, 4, 5 and 6 are safe.
+     */
+    private fun fanBoard(): MinesweeperBoard {
+        val neighbors = arrayOf(
+            intArrayOf(1, 8),
+            intArrayOf(0, 2, 3, 4),
+            intArrayOf(1, 8),
+            intArrayOf(1, 8),
+            intArrayOf(1, 5),
+            intArrayOf(4),
+            intArrayOf(7),
+            intArrayOf(6),
+            intArrayOf(0, 2, 3),
+        )
+        val board = MinesweeperBoard(neighbors, 3)
+        board.startWith(intArrayOf(2, 3, 7), 0)
+        return board
+    }
+
+    @Test
+    fun anAutoClaimGivesTheMoverEveryProvenMineInOneMove() {
+        val board = fanBoard()
+        val engine = MatchEngine(board, movesPerTurn = 2)
+        assertSame("three hidden cells around 1 for two mines", MatchMove.IGNORED, engine.autoClaim(1))
+        val move = engine.autoClaim(8)
+        assertEquals(MatchMoveKind.MINE_FOUND, move.kind)
+        assertEquals(0, move.mover)
+        assertEquals(0, move.gainer)
+        assertEquals(2, move.points)
+        assertArrayEquals(intArrayOf(2, 3), move.cells)
+        for (mine in intArrayOf(2, 3)) {
+            assertEquals("mine $mine", 0, engine.owner(mine))
+            assertTrue("mine $mine found", engine.isFound(mine))
+            assertTrue("mine $mine flagged", board.isFlagged(mine))
+        }
+        assertEquals(2, engine.score(0))
+        assertEquals("one move for both mines", 1, engine.movesLeft)
+        assertFalse(move.turnEnded)
+        assertEquals(4, engine.hiddenCount)
+        assertSame("nothing is left to claim around 8", MatchMove.IGNORED, engine.autoClaim(8))
+        assertEquals(1, engine.movesLeft)
+    }
+
+    @Test
+    fun anAutoClaimWithoutACertainNumberIsIgnored() {
+        val board = rowBoard()
+        val engine = MatchEngine(board, movesPerTurn = 3)
+        engine.reveal(9) // 9 shows 1 with 8 and 10 hidden
+        assertSame("two hidden cells for one mine", MatchMove.IGNORED, engine.autoClaim(9))
+        assertSame("a hidden cell", MatchMove.IGNORED, engine.autoClaim(5))
+        assertSame("a zero", MatchMove.IGNORED, engine.autoClaim(0))
+        assertSame(MatchMove.IGNORED, engine.autoClaim(-1))
+        assertSame(MatchMove.IGNORED, engine.autoClaim(ROW))
+        assertEquals("ignored moves cost nothing", 2, engine.movesLeft)
+        assertFalse(board.isFlagged(8))
+        assertFalse(board.isFlagged(10))
+    }
+
+    @Test
+    fun aChordRevealsTheRestForTheMoverInOneMove() {
+        val board = fanBoard()
+        val engine = MatchEngine(board, movesPerTurn = 2)
+        engine.autoClaim(8)
+        val move = engine.chord(1)
+        assertEquals(MatchMoveKind.REVEAL, move.kind)
+        assertEquals(0, move.mover)
+        assertEquals(0, move.gainer)
+        assertArrayEquals("the zero 4 floods 5", intArrayOf(4, 5), move.cells)
+        assertEquals(2, move.points)
+        for (cell in intArrayOf(4, 5)) {
+            assertEquals("cell $cell", 0, engine.owner(cell))
+            assertTrue("cell $cell revealed", board.isRevealed(cell))
+        }
+        assertEquals(4, engine.score(0))
+        assertTrue("the chord is the second move of the turn", move.turnEnded)
+        assertEquals(1, engine.currentPlayer)
+        assertEquals(2, engine.hiddenCount)
+        assertEquals(GameStatus.PLAYING, board.status)
+    }
+
+    @Test
+    fun aChordOnTheRowTakesTheFloodToo() {
+        val board = rowBoard()
+        val engine = MatchEngine(board, movesPerTurn = 3)
+        engine.autoClaim(3) // 4
+        engine.reveal(5) // 5
+        val move = engine.chord(5) // 6 floods 7
+        assertEquals(MatchMoveKind.REVEAL, move.kind)
+        assertArrayEquals(intArrayOf(6, 7), move.cells)
+        assertEquals(4, engine.score(0))
+        assertTrue(move.turnEnded)
+    }
+
+    @Test
+    fun aChordWithoutEveryMineFoundIsIgnored() {
+        val board = rowBoard()
+        val engine = MatchEngine(board, movesPerTurn = 3)
+        engine.reveal(5) // 5 shows 1, but the mine on 4 is not found
+        assertSame(MatchMove.IGNORED, engine.chord(5))
+        assertSame("a hidden cell", MatchMove.IGNORED, engine.chord(6))
+        assertSame("a zero", MatchMove.IGNORED, engine.chord(1))
+        assertSame("the mine of 3 is not found either", MatchMove.IGNORED, engine.chord(3))
+        assertSame(MatchMove.IGNORED, engine.chord(-1))
+        assertSame(MatchMove.IGNORED, engine.chord(ROW))
+        assertEquals("ignored moves cost nothing", 2, engine.movesLeft)
+        assertFalse(board.isRevealed(6))
+    }
+
+    @Test
+    fun aClosedLockTakesNoChordAndNoAutoClaim() {
+        // 3 and 5 show their numbers once 9 cells are revealed; the start reveals 4.
+        val locks = IntArray(ROW).also {
+            it[3] = 9
+            it[5] = 9
+        }
+        val board = rowBoard(locks)
+        val engine = MatchEngine(board, movesPerTurn = 3)
+        assertSame("the number of 3 is hidden", MatchMove.IGNORED, engine.autoClaim(3))
+        engine.reveal(5)
+        engine.claim(4)
+        assertFalse(board.isLockOpen(5))
+        assertSame("the number of 5 is hidden", MatchMove.IGNORED, engine.chord(5))
+        assertEquals(1, engine.movesLeft)
+        assertFalse(board.isRevealed(6))
+    }
+
+    @Test
+    fun aChordThatWouldHitAMineIsIgnoredAndChangesNothing() {
+        val board = rowBoard()
+        val livesBefore = board.livesLeft
+        val engine = MatchEngine(board)
+        engine.reveal(7) // player 0: 7 shows 1
+        // A wrong flag set outside the engine makes the chord on 7 aim at the mine on 8. A match never
+        // sets such a flag; the engine must still not let the chord go off.
+        board.toggleFlag(6)
+        assertTrue(board.canChord(7))
+        assertSame(MatchMove.IGNORED, engine.chord(7))
+        assertFalse(board.isRevealed(8))
+        assertFalse(board.isDetonated(8))
+        assertEquals(livesBefore, board.livesLeft)
+        assertEquals(GameStatus.PLAYING, board.status)
+        assertFalse(engine.isFound(8))
+        assertEquals(1, engine.currentPlayer)
+        assertEquals(1, engine.movesLeft)
+        assertEquals(1, engine.score(0))
+        assertEquals(0, engine.score(1))
+        assertEquals(7, engine.hiddenCount)
+    }
+
+    @Test
+    fun randomMatchesWithChordsAndAutoClaimsNeverHitAMine() {
+        for (size in listOf(BoardSize.TINY, BoardSize.SMALL)) {
+            val geometry = SphereGeometry.build(size.frequency)
+            for (walls in listOf(true, false)) {
+                val label = "$size walls=$walls"
+                val game = FreeGame.draw(geometry, size, walls, Random(size.ordinal * 43L + if (walls) 1 else 0))
+                val board = game.board
+                val engine = MatchEngine(board, movesPerTurn = 2)
+                val picker = Random(size.ordinal * 89L + 7)
+                var gestures = 0
+                while (!engine.isOver) {
+                    val player = engine.currentPlayer
+                    val before = engine.score(0) + engine.score(1)
+                    val chords = (0 until board.cellCount).filter { board.canChord(it) }
+                    val claims = (0 until board.cellCount).filter { board.autoFlagCells(it)?.isNotEmpty() == true }
+                    val move = when {
+                        picker.nextInt(3) == 0 || (chords.isEmpty() && claims.isEmpty()) -> {
+                            val hidden = (0 until board.cellCount).filter { engine.isHidden(it) }
+                            val cell = hidden[picker.nextInt(hidden.size)]
+                            if (picker.nextBoolean()) engine.claim(cell) else engine.reveal(cell)
+                        }
+                        claims.isEmpty() || (chords.isNotEmpty() && picker.nextBoolean()) -> {
+                            gestures++
+                            val chord = engine.chord(chords[picker.nextInt(chords.size)])
+                            assertEquals("$label a chord reveals", MatchMoveKind.REVEAL, chord.kind)
+                            chord
+                        }
+                        else -> {
+                            gestures++
+                            val claim = engine.autoClaim(claims[picker.nextInt(claims.size)])
+                            assertEquals("$label an auto claim finds mines", MatchMoveKind.MINE_FOUND, claim.kind)
+                            for (mine in claim.cells) assertTrue("$label $mine is a mine", board.isMine(mine))
+                            claim
+                        }
+                    }
+                    assertTrue("$label the move applies", move.kind != MatchMoveKind.IGNORED)
+                    assertEquals("$label mover", player, move.mover)
+                    assertEquals("$label score grows by the cells", before + move.cells.size, engine.score(0) + engine.score(1))
+                    for (taken in move.cells) assertEquals("$label owner of $taken", move.gainer, engine.owner(taken))
+                    assertTrue("$label board never lost", board.status != GameStatus.LOST)
+                    assertEquals("$label no mine goes off on the board", 0, board.detonatedCount)
+                }
+                assertTrue("$label some chords or auto claims were played", gestures > 0)
+                assertEquals("$label the board is solved", GameStatus.WON, board.status)
+            }
+        }
+    }
+
     private companion object {
         const val ROW = 12
     }

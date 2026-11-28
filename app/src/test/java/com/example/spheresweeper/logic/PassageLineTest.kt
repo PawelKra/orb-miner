@@ -115,7 +115,7 @@ class PassageLineTest {
         for (size in BoardSize.values()) {
             if (size.lineCells == 0) continue
             val geometry = geometries.getValue(size)
-            val islandOptions = listOf(0, minOf(size.islands, BoardLayout.maxIslandCount(geometry))).distinct()
+            val islandOptions = listOf(0, minOf(size.testIslands, BoardLayout.maxIslandCount(geometry))).distinct()
             for (islands in islandOptions) {
                 for (seed in 0 until 6) {
                     val label = "$size islands $islands seed $seed"

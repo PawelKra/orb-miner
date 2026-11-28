@@ -18,8 +18,10 @@ import kotlin.math.roundToInt
  *   rooms they stand only at passages, at most one per passage, so the board often gets fewer.
  * - [islands]: islands the land is split into by the ocean, 0 for a sphere without ocean. The ocean
  *   then covers [OCEAN_SHARE] of the sphere. At most [BoardLayout.maxIslandCount] for [frequency] and
- *   that share; portals always join the islands.
- * - [portals]: extra portal pairs on top of those that join the islands.
+ *   that share; portals always join the islands. Every size has 0: free games and matches use the
+ *   whole sphere, and only campaign levels have an ocean.
+ * - [portals]: extra portal pairs on top of those that join the islands; without islands every pair
+ *   joins two distant cells of the one landmass.
  * - [locks]: cells whose number stays hidden until enough cells are revealed. On a board with rooms
  *   they stand at passages into the next room and show their number once their own room is solved;
  *   only some passages qualify, so the board often gets fewer locks.
@@ -44,36 +46,36 @@ enum class BoardSize(
     val rooms: Int,
 ) {
     TINY(
-        frequency = 2, mines = 6, lives = 1, hints = 0, walls = 0, wallMaxLength = 0, farCells = 0, lineCells = 0,
+        frequency = 2, mines = 7, lives = 1, hints = 0, walls = 0, wallMaxLength = 0, farCells = 0, lineCells = 0,
         islands = 0, portals = 0, locks = 0, rooms = 0,
     ),
     SMALL(
-        frequency = 3, mines = 14, lives = 1, hints = 1, walls = 2, wallMaxLength = 4, farCells = 3, lineCells = 2,
+        frequency = 3, mines = 17, lives = 1, hints = 1, walls = 2, wallMaxLength = 4, farCells = 3, lineCells = 2,
         islands = 0, portals = 0, locks = 0, rooms = 3,
     ),
     MEDIUM(
-        frequency = 4, mines = 28, lives = 2, hints = 1, walls = 3, wallMaxLength = 6, farCells = 5, lineCells = 4,
+        frequency = 4, mines = 32, lives = 2, hints = 1, walls = 3, wallMaxLength = 6, farCells = 5, lineCells = 4,
         islands = 0, portals = 0, locks = 0, rooms = 4,
     ),
     LARGE(
-        frequency = 5, mines = 45, lives = 3, hints = 2, walls = 4, wallMaxLength = 8, farCells = 8, lineCells = 6,
+        frequency = 5, mines = 53, lives = 3, hints = 2, walls = 4, wallMaxLength = 8, farCells = 8, lineCells = 6,
         islands = 0, portals = 1, locks = 2, rooms = 6,
     ),
     HUGE(
-        frequency = 6, mines = 65, lives = 4, hints = 2, walls = 5, wallMaxLength = 10, farCells = 11, lineCells = 8,
-        islands = 2, portals = 1, locks = 3, rooms = 8,
+        frequency = 6, mines = 80, lives = 4, hints = 2, walls = 5, wallMaxLength = 10, farCells = 11, lineCells = 8,
+        islands = 0, portals = 1, locks = 3, rooms = 8,
     ),
     GIANT(
-        frequency = 8, mines = 125, lives = 5, hints = 3, walls = 7, wallMaxLength = 14, farCells = 18, lineCells = 12,
-        islands = 3, portals = 2, locks = 5, rooms = 11,
+        frequency = 8, mines = 145, lives = 5, hints = 3, walls = 7, wallMaxLength = 14, farCells = 18, lineCells = 12,
+        islands = 0, portals = 2, locks = 5, rooms = 11,
     ),
     MEGA(
-        frequency = 9, mines = 160, lives = 6, hints = 3, walls = 8, wallMaxLength = 16, farCells = 22, lineCells = 14,
-        islands = 4, portals = 2, locks = 6, rooms = 14,
+        frequency = 9, mines = 187, lives = 6, hints = 3, walls = 8, wallMaxLength = 16, farCells = 22, lineCells = 14,
+        islands = 0, portals = 2, locks = 6, rooms = 14,
     ),
     GARGANTUAN(
-        frequency = 10, mines = 200, lives = 7, hints = 4, walls = 9, wallMaxLength = 18, farCells = 27, lineCells = 16,
-        islands = 5, portals = 3, locks = 8, rooms = 17,
+        frequency = 10, mines = 235, lives = 7, hints = 4, walls = 9, wallMaxLength = 18, farCells = 27, lineCells = 16,
+        islands = 0, portals = 3, locks = 8, rooms = 17,
     );
 
     val cellCount: Int get() = 10 * frequency * frequency + 2
@@ -95,13 +97,23 @@ enum class BoardSize(
      * ocean.
      */
     val expectedMines: Int
-        get() = if (islands == 0) mines else (mineDensity * Campaign.expectedLand(cellCount, OCEAN_SHARE)).roundToInt()
+        get() = if (islands == 0) mines else expectedMinesAt(mineDensity)
+
+    /**
+     * Mines expected before a board of this size with [density] of its land mined exists (as for a
+     * match, see [FreeGameSpec.mineDensity]): [density] of all cells without islands, otherwise of the
+     * expected land ([Campaign.expectedLand] with [OCEAN_SHARE]), rounded.
+     */
+    fun expectedMinesAt(density: Double): Int {
+        val land = if (islands == 0) cellCount else Campaign.expectedLand(cellCount, OCEAN_SHARE)
+        return (density * land).roundToInt()
+    }
 
     companion object {
         /**
-         * Share of the sphere the ocean covers in a free game with islands, passed to
+         * Share of the sphere the ocean covers in a free game of a size with [islands], passed to
          * [BoardLayout.generate]. Smaller than [BoardLayout.CAMPAIGN_OCEAN_SHARE], so more of a free
-         * board stays in play.
+         * board stays in play. No size has islands now, so free games draw no ocean.
          */
         val OCEAN_SHARE: ClosedFloatingPointRange<Double> = 0.10..0.20
     }

@@ -147,6 +147,25 @@ class GameStats private constructor(
         return GameStats(kept + game, updated)
     }
 
+    /**
+     * Statistics whose best time of each free-game size is at most its time in [bestTimes]. Only sizes
+     * with a win (a best time) change, since a best time needs a won game; the history and every other
+     * total stay. Returns this same instance when no best time drops.
+     */
+    fun withBestTimesAtMost(bestTimes: Map<BoardSize, Long>): GameStats {
+        val updated = HashMap(totalsByKey)
+        var changed = false
+        for ((size, millis) in bestTimes) {
+            val key = StatsKey.FreeSize(size)
+            val t = totalsByKey[key] ?: continue
+            val best = t.bestTimeMillis ?: continue
+            if (millis < 0L || millis >= best) continue
+            updated[key] = t.copy(bestTimeMillis = millis)
+            changed = true
+        }
+        return if (changed) GameStats(history, updated) else this
+    }
+
     fun serialize(): String {
         val entries = ArrayList<String>(1 + totalsByKey.size + history.size)
         entries.add(fields(VERSION_TAG, VERSION))
