@@ -32,7 +32,7 @@ object GameThemes {
                 ink = 0xFF2C3644,
                 far = 0xFF856419,
                 farOutline = 0xFF3B2B07,
-                line = 0xFF23756A,
+                line = 0xFF003F36,
                 wallCore = 0xFF9A5A2C,
                 wallGlow = 0xFFE3A46E,
                 hint = 0xFF4D6C90,
@@ -92,7 +92,7 @@ object GameThemes {
                 ink = 0xFF363C35,
                 far = 0xFF86661E,
                 farOutline = 0xFF3C2C0B,
-                line = 0xFF2A766C,
+                line = 0xFF00453C,
                 wallCore = 0xFF9C5B2E,
                 wallGlow = 0xFFE2A472,
                 hint = 0xFF557560,
@@ -153,7 +153,7 @@ object GameThemes {
                 ink = 0xFF25324E,
                 far = 0xFF80601C,
                 farOutline = 0xFF392A0A,
-                line = 0xFF1F6F6A,
+                line = 0xFF00362D,
                 wallCore = 0xFF955528,
                 wallGlow = 0xFFDE9E68,
                 hint = 0xFF36508A,
@@ -219,7 +219,7 @@ object GameThemes {
                 ink = 0xFF25232E,
                 far = 0xFFE3C47E,
                 farOutline = 0xFF221C0E,
-                line = 0xFF8FD3C4,
+                line = 0xFF87FFE1,
                 wallCore = 0xFFF6D9B4,
                 wallGlow = 0xFFE08A50,
                 hint = 0xFFA9BFD8,
@@ -354,6 +354,9 @@ private val DUSK_LIGHTING = pastelLighting(revealedFlat = 0.82f, revealedSheen =
  * the dot on covered cells takes half black, which keeps it at 3:1 or more against the lit fill.
  * [playerCells] are pale tints shown at full colour at every light ([playerCellMinShade] 1); a light
  * theme's tints are chosen so that every number, far and line colour keeps 4.5:1 on them.
+ * [line] lies at an OKLab distance of 0.12 or more from every number colour and the far colour, so a
+ * line number never reads as a plain digit; on light revealed cells that takes a deep teal, darker
+ * than the numbers, as a lighter teal would sit too close to number 6 or drop below 4.5:1.
  */
 private fun pastelSphere(
     covered: List<Long>,
@@ -581,7 +584,8 @@ private fun spaceSphere(): SpherePalette = SpherePalette(
     decalOutlineAlpha = 0.45f,
     far = argb(0xFFFFD166),
     farOutline = argb(0xFF000000),
-    line = argb(0xFF7DF9E1),
+    // Aquamarine, at an OKLab distance of 0.12 or more from the cyan 6, the green 2 and the other numbers.
+    line = argb(0xFF6CFFCF),
     wallCore = argb(0xFFFFF3D6),
     wallGlow = argb(0xFFFF9A3C),
     hint = argb(0xFF4FE3FF),

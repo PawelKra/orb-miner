@@ -831,11 +831,7 @@ class SphereRenderer(
                 if (far) {
                     drawFarDecal(canvas, cell, n, decalAlpha)
                 } else if (line && layout != null) {
-                    if (LineCells.showsEmptyRow(layout, board, cell)) {
-                        drawLineZeroDecal(canvas, cell, decalAlpha)
-                    } else {
-                        drawLineDecal(canvas, cell, n, layout.lineSide(cell), decalAlpha)
-                    }
+                    drawLineDecal(canvas, cell, n, showNumber = !locked, layout.lineSide(cell), decalAlpha)
                 } else if (n in 1..CellDecals.MAX_NUMBER) {
                     drawDigitDecal(canvas, cell, n, decalAlpha)
                 }
@@ -1152,25 +1148,17 @@ class SphereRenderer(
     }
 
     /**
-     * Line cell: number upright like a digit, and an arrow fixed on the ball at the edge [side] the
-     * counted row starts through. A hidden number (closed lock) shows the arrow alone.
+     * Line cell: number [n] (the mines of its row, 0 included) upright like a digit, and an arrow fixed
+     * on the ball at the edge [side] the counted row starts through. With [showNumber] false (closed
+     * lock) the arrow shows alone.
      */
-    private fun drawLineDecal(canvas: Canvas, cell: Int, n: Int, side: Int, alpha: Float) {
+    private fun drawLineDecal(canvas: Canvas, cell: Int, n: Int, showNumber: Boolean, side: Int, alpha: Float) {
         if (alpha < MIN_DECAL_ALPHA) return
-        if (n in 1..CellDecals.MAX_NUMBER && setupAlignedDecal(cell)) {
+        if (showNumber && n in 0..CellDecals.MAX_NUMBER && setupAlignedDecal(cell)) {
             onDecal(canvas) { decals.drawLineNumber(canvas, n, alpha) }
         }
         if (!setupEdgeDecal(cell, side)) return
         onDecal(canvas) { decals.drawLineArrow(canvas, alpha) }
-    }
-
-    /**
-     * Line cell whose row holds no mine ([LineCells.showsEmptyRow]): a 0 in the line colour, upright like a
-     * digit and drawn like the number of [drawLineDecal], but without the arrow.
-     */
-    private fun drawLineZeroDecal(canvas: Canvas, cell: Int, alpha: Float) {
-        if (alpha < MIN_DECAL_ALPHA || !setupAlignedDecal(cell)) return
-        onDecal(canvas) { decals.drawLineNumber(canvas, 0, alpha) }
     }
 
     /**

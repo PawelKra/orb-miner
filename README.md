@@ -45,11 +45,11 @@ Dotknięcie działa tylko na polach z przodu kuli. Ruch palca dłuższy niż pr�
    Ściana między pokojami działa jak każda ściana, a przejście jak zwykła krawędź: pola po jego obu stronach są sąsiadami, a odkrywanie zer przechodzi do następnego pokoju tylko tędy.
    Stykające się pokoje bez przejścia dzieli pełna ściana.
 7. Pola dalekiego zasięgu mają złoty pierścień. Ich liczba liczy miny w dwóch pierścieniach sąsiadów (do 18 pól), też bez przechodzenia przez ściany.
-8. Pola liniowe mają turkusową liczbę i strzałkę przy jednym boku. Ich liczba nie liczy sąsiadów, tylko miny w prostym rzędzie pól, który biegnie od pola w stronę strzałki.
+8. Pola liniowe mają liczbę ze strzałką przy jednym boku. Ich liczba nie liczy sąsiadów, tylko miny w prostym rzędzie pól, który biegnie od pola w stronę strzałki.
    Rząd przechodzi przez każdy sześciokąt na wprost, z boku na bok przeciwległy. Kończy się przed ścianą albo brzegiem lądu, na pięciokącie albo po `2·n` polach.
    Na planszy z pokojami pole liniowe stoi przy przejściu, a jego rząd biegnie przez przejście w głąb następnego pokoju.
    Po odkryciu pola liniowego cienka linia pokazuje jego rząd. Zero na takim polu odkrywa cały rząd.
-   Gdy w rzędzie nie ma min, pole pokazuje turkusowe 0 bez strzałki i bez linii rzędu.
+   Gdy w rzędzie nie ma min, pole pokazuje 0 ze strzałką, ale bez linii rzędu. Sąsiedzi spoza rzędu wciąż mogą być minami.
 9. Ocean to ciemna woda na kuli. Pola oceanu nie biorą udziału w grze: nie mają min ani liczb, nie da się ich kliknąć i żadna liczba ich nie liczy.
    Ocean występuje tylko w kampanii. Na planszy z oceanem ląd tworzy kilka wysp, a ocean zajmuje od 20 do 35% pól. Wyspy nigdy się nie stykają, łączą je tylko przeskoki.
 10. Przeskok to para odległych pól z takim samym znakiem w tym samym kolorze. Na zakrytym polu znak to pierścień z kropką, na odkrytym cienki pierścień przy brzegu.
