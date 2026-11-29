@@ -273,9 +273,31 @@ class StatsRulesTest {
     }
 
     @Test
-    fun campaignTimesAreLeftAsTheyWere() {
-        val stats = GameStats.EMPTY.add(GameRecord(1L, GameMode.Level(trunkFirst.id), true, 7_000L, 2, 1))
-        assertEquals(7_000L, stats.totals(Branch.TRUNK).bestTimeMillis)
+    fun aCampaignWinWithALostLifeOrAHintSetsNoBestTimeOfItsBranch() {
+        val level = GameMode.Level(trunkFirst.id)
+        val assisted = GameStats.EMPTY
+            .add(GameRecord(1L, level, true, 7_000L, 2, 1))
+            .add(GameRecord(2L, level, true, 6_000L, 0, 1))
+            .add(GameRecord(3L, level, true, 5_000L, 1, 0))
+        val t = assisted.totals(Branch.TRUNK)
+        assertEquals(3, t.played)
+        assertEquals("every win counts as won", 3, t.wins)
+        assertEquals(3, t.currentStreak)
+        assertEquals(3, t.untimedWins)
+        assertEquals(0, t.timedWins)
+        assertNull(t.bestTimeMillis)
+        assertNull(t.averageWinMillis)
+        assertTrue(t.isConsistent)
+        val clean = assisted.add(GameRecord(4L, level, true, 9_000L, 0, 0)).totals(Branch.TRUNK)
+        assertEquals(9_000L, clean.bestTimeMillis)
+        assertEquals(9_000L, clean.averageWinMillis)
+        assertEquals(4, clean.wins)
+        assertEquals(1, clean.timedWins)
+        assertTrue(clean.isConsistent)
+        // The totals survive the text form, and totals counted from the history follow the same rule.
+        assertEquals(t, GameStats.parse(assisted.serialize()).totals(Branch.TRUNK))
+        val historyOnly = assisted.serialize().split(";").filter { !it.startsWith("T,") }.joinToString(";")
+        assertEquals(t, GameStats.parse(historyOnly).totals(Branch.TRUNK))
     }
 
     @Test

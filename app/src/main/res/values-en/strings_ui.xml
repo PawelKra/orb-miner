@@ -58,7 +58,7 @@
     <string name="hud_time">Time: %1$s</string>
     <string name="action_restart">Restart</string>
     <string name="action_menu">Back to menu</string>
-    <string name="action_menu_short">Menu</string>
+    <string name="action_menu_short">Back</string>
     <string name="action_play_again">Play again</string>
 
     <string name="result_won">You won!</string>

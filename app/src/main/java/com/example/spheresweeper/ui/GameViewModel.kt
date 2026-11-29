@@ -911,10 +911,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
      * New board for the same config; a campaign level comes back exactly as it was. The current board
      * stays in view until the new one is ready. In a rematch the player who did not start the match on
      * screen starts. A game still in play after the player's first move counts as lost
-     * ([recordAbandonedGame]); the game screen asks first ([leavingCountsAsLoss]).
+     * ([recordAbandonedGame]); the game screen asks first ([leavingCountsAsLoss]). So does a stored game
+     * whose board still loads ([restoringLoss], [restoringZombie]): a restart drops it for a new game.
+     * Without a board or a stored game to replace, a restart while the first board loads does nothing.
      */
     fun restart() {
-        if (geometry == null) return
+        if (geometry == null && restoringLoss == null && restoringZombie == null) return
         match?.let { nextMatchFirstPlayer = it.rematchFirstPlayer }
         loadGame(keepBoard = board != null)
     }
@@ -1421,14 +1423,16 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * True while leaving or restarting the single-player game on screen would count it as lost: a free
      * game, campaign level, frozen puzzle or zombie pursuit still in play after the player's first move
-     * ([AbandonedGame.countsAsLoss]). The game screen then asks for confirmation first. Reading it
-     * subscribes the caller to board changes.
+     * ([AbandonedGame.countsAsLoss]), or such a game restored after the end of the process while its
+     * board still loads and its loss is held in [restoringLoss] or [restoringZombie]. The game screen
+     * then asks for confirmation first. Reading it subscribes the caller to board changes.
      */
     val leavingCountsAsLoss: Boolean
         get() {
             boardVersion
+            if (config is GameConfig.Match || screen != Screen.GAME) return false
+            if (loading) return restoringLoss != null || restoringZombie != null
             val b = board ?: return false
-            if (config is GameConfig.Match || screen != Screen.GAME || loading) return false
             return AbandonedGame.countsAsLoss(
                 inPlay = b.status == GameStatus.PLAYING,
                 playerMoved = playerMoved,
@@ -2315,7 +2319,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             prefs.clearSavedGame()
             loadGame(keepBoard = false, restore = saved)
             restoringText = text
-            if (saved.playerMoved) {
+            if (saved.playerMoved && restoreMayWork(restoredConfig, saved)) {
                 when (restoredConfig) {
                     is GameConfig.Zombie -> restoringZombie = restoredConfig.size
                     // Matches are not recorded.
@@ -2341,6 +2345,33 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             screen = Screen.MENU
             if (GameSnapshot.mentionsZombie(text)) zombieRestoreFailed = true
         }
+    }
+
+    /**
+     * True when the stored game [saved] passes the checks [rebuildGame] makes before it builds a board
+     * for [forConfig]: a known campaign level, a valid free-game spec of the config's size, a zombie
+     * horde, a frozen puzzle of the config's size and tier. Only then does [restoreSavedGame] hold a
+     * loss for leaving while the board loads; a stored game the rebuild is sure to drop counts for
+     * nothing. The checks on the rebuilt board cannot run before it is built: a board this version
+     * builds differently ([GameSnapshot.fingerprint], for example a campaign level of an earlier
+     * version), moves that do not replay or a horde that does not fit. A game left while it loads
+     * still counts as lost then, though the rebuild would have dropped it.
+     */
+    private fun restoreMayWork(forConfig: GameConfig, saved: GameSnapshot): Boolean = try {
+        when (forConfig) {
+            is GameConfig.Level -> {
+                val mode = saved.mode as? GameMode.Level
+                mode != null && Campaign.byId(mode.levelId) == forConfig.spec
+            }
+            is GameConfig.Free, is GameConfig.Match -> saved.freeGameSpec()?.size?.frequency == forConfig.frequency
+            is GameConfig.Frozen -> {
+                val mode = saved.mode as? GameMode.Frozen
+                mode != null && mode.size == forConfig.size && mode.hard == forConfig.hard
+            }
+            is GameConfig.Zombie -> saved.zombie != null && saved.freeGameSpec()?.size == forConfig.size
+        }
+    } catch (e: RuntimeException) {
+        false
     }
 
     /**

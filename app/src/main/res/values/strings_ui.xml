@@ -68,7 +68,7 @@
     <string name="hud_time">Czas: %1$s</string>
     <string name="action_restart">Zagraj od nowa</string>
     <string name="action_menu">Wróć do menu</string>
-    <string name="action_menu_short">Menu</string>
+    <string name="action_menu_short">Wróć</string>
     <string name="action_play_again">Jeszcze raz</string>
 
     <string name="result_won">Wygrana!</string>

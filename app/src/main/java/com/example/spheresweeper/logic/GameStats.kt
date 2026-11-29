@@ -30,7 +30,10 @@ sealed class StatsKey {
         }
     }
 
-    /** Levels of [branch]; [Branch.TRUNK] counts as a branch of its own. */
+    /**
+     * Levels of [branch]; [Branch.TRUNK] counts as a branch of its own. Its best and average times
+     * count only unassisted wins ([GameRecord.unassisted]).
+     */
     data class CampaignBranch(val branch: Branch) : StatsKey()
 
     /**
@@ -151,7 +154,8 @@ data class GameRecord(
 
     /**
      * True when the player took no hint and lost no life. Only such a win counts for the best and
-     * average times of the rows of boards with and without walls and of the frozen puzzles.
+     * average times of the rows of boards with and without walls, of the campaign branches and of the
+     * frozen puzzles.
      */
     val unassisted: Boolean get() = livesLost == 0 && hintsUsed == 0
 }
@@ -263,8 +267,9 @@ data class StatsTotals(
  * always had, so versions that know only it go on counting the same way. The rows of walls start
  * empty, but when the [history] still holds every game of a row of every board, they are counted from
  * those games (the first [add] stores them); otherwise the games before them stay counted only in the
- * row of every board ([earlierGames]). Their best and average times, like those of the frozen puzzles,
- * count only unassisted wins ([GameRecord.unassisted]).
+ * row of every board ([earlierGames]). Their best and average times, like those of the campaign
+ * branches and the frozen puzzles, count only unassisted wins ([GameRecord.unassisted]); the rows of
+ * every board count every win.
  *
  * [serialize] and [parse] turn the statistics into one String and back, for simple key-value storage.
  * Entries are separated by ";" and fields by ",". The first entry is the format version, `V,1`. Then:
@@ -559,11 +564,12 @@ class GameStats private constructor(
 
         /**
          * Time [game] adds to the totals of [key]: its own time, but none for a win with a hint or a lost
-         * life ([GameRecord.unassisted]) in the rows of walls and of the frozen puzzles, so such a win
-         * counts as won and in the streaks, but never in a best or average time.
+         * life ([GameRecord.unassisted]) in the rows of walls, of the campaign branches and of the frozen
+         * puzzles, so such a win counts as won and in the streaks, but never in a best or average time.
+         * The rows of every board keep counting every win, as versions before 0.8.1 did.
          */
         private fun timeFor(key: StatsKey, game: GameRecord): Long? {
-            val unassistedOnly = isWallsRow(key) || key is StatsKey.FrozenSize
+            val unassistedOnly = isWallsRow(key) || key is StatsKey.CampaignBranch || key is StatsKey.FrozenSize
             return if (unassistedOnly && !game.unassisted) null else game.timeMillis
         }
 

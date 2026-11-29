@@ -91,8 +91,10 @@ import kotlin.math.sin
 @Composable
 fun GameScreen(vm: GameViewModel) {
     // Leaving or restarting a match under way, or a game that would count as lost, waits for a
-    // confirmation; null while nothing is asked.
-    var pendingExit by remember(vm.gameId) { mutableStateOf<MatchExit?>(null) }
+    // confirmation; null while nothing is asked. A stored game can be left while its board still loads
+    // ([GameViewModel.leavingCountsAsLoss]); the question stays open when that board arrives, since
+    // leaving the game still counts as lost then.
+    var pendingExit by remember { mutableStateOf<MatchExit?>(null) }
     val exitGame: () -> Unit = {
         if (vm.matchInProgress || vm.leavingCountsAsLoss) {
             pendingExit = MatchExit.LEAVE
