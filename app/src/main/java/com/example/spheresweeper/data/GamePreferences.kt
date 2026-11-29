@@ -7,6 +7,7 @@ import com.example.spheresweeper.logic.BoardSize
 import com.example.spheresweeper.logic.GameStats
 import com.example.spheresweeper.logic.MatchMode
 import com.example.spheresweeper.logic.SaveBackup
+import com.example.spheresweeper.logic.ZombieProgress
 
 /** Settings, best times and campaign progress stored locally in SharedPreferences. */
 class GamePreferences(context: Context) {
@@ -41,6 +42,20 @@ class GamePreferences(context: Context) {
         get() = prefs.getBoolean(KEY_RANDOM_WALLS, true)
         set(value) = prefs.edit { putBoolean(KEY_RANDOM_WALLS, value) }
 
+    /** Whether free games started from the menu are played in the "Esencja" mode. */
+    var essence: Boolean
+        get() = prefs.getBoolean(KEY_ESSENCE, false)
+        set(value) = prefs.edit { putBoolean(KEY_ESSENCE, value) }
+
+    /**
+     * Hardness of the boards of free games started from the menu
+     * ([com.example.spheresweeper.logic.FreeGameSpec.hardness]), 0 for plain boards and before the first
+     * choice; a stored value outside 0..[BoardSize.HARD_LEVELS] reads as 0.
+     */
+    var boardHardness: Int
+        get() = prefs.getInt(KEY_BOARD_HARDNESS, 0).takeIf { it in 0..BoardSize.HARD_LEVELS } ?: 0
+        set(value) = prefs.edit { putInt(KEY_BOARD_HARDNESS, value) }
+
     /**
      * Board size last chosen for a two-player match, stored by its name, or null before the first choice
      * and for a name this version does not know.
@@ -62,6 +77,17 @@ class GamePreferences(context: Context) {
             return MatchMode.values().firstOrNull { it.name == name }
         }
         set(value) = prefs.edit { putString(KEY_MATCH_MODE, value?.name) }
+
+    /**
+     * Board size last chosen for a frozen puzzle, stored by its name, or null before the first choice and
+     * for a name this version does not know.
+     */
+    var frozenSize: BoardSize?
+        get() {
+            val name = prefs.getString(KEY_FROZEN_SIZE, null) ?: return null
+            return BoardSize.values().firstOrNull { it.name == name }
+        }
+        set(value) = prefs.edit { putString(KEY_FROZEN_SIZE, value?.name) }
 
     /** Moves per turn last chosen for a two-player match, or null before the first choice. */
     var matchMovesPerTurn: Int?
@@ -85,6 +111,51 @@ class GamePreferences(context: Context) {
     /** Removes the stored game in progress; writes nothing when none is stored. */
     fun clearSavedGame() {
         if (prefs.contains(KEY_SAVED_GAME)) prefs.edit { remove(KEY_SAVED_GAME) }
+    }
+
+    /** Levels of the zombie pursuit, stored in the text form of [ZombieProgress.serialize]. */
+    var zombieProgress: ZombieProgress
+        get() = ZombieProgress.parse(prefs.getString(KEY_ZOMBIE_PROGRESS, null))
+        set(value) = prefs.edit { putString(KEY_ZOMBIE_PROGRESS, value.serialize()) }
+
+    /**
+     * Board size last chosen for the zombie pursuit, stored by its name, or null before the first choice
+     * and for a name this version does not know.
+     */
+    var zombieSize: BoardSize?
+        get() {
+            val name = prefs.getString(KEY_ZOMBIE_SIZE, null) ?: return null
+            return BoardSize.values().firstOrNull { it.name == name }
+        }
+        set(value) = prefs.edit { putString(KEY_ZOMBIE_SIZE, value?.name) }
+
+    /**
+     * Zombie pursuit in progress since the player's first move and not recorded yet, or null. Stored as
+     * `<BoardSize>,<game id>`; text this version cannot read gives null. It is no result or setting, so
+     * the backup file leaves it out.
+     */
+    val zombiePursuit: ZombiePursuit?
+        get() {
+            val parts = prefs.getString(KEY_ZOMBIE_PURSUIT, null)?.split(",") ?: return null
+            if (parts.size != 2) return null
+            val size = BoardSize.values().firstOrNull { it.name == parts[0] } ?: return null
+            val gameId = parts[1].toIntOrNull() ?: return null
+            return ZombiePursuit(size, gameId)
+        }
+
+    /** Stores a zombie pursuit on [size], game [gameId] of the view model, as in progress ([zombiePursuit]). */
+    fun markZombiePursuit(size: BoardSize, gameId: Int) {
+        prefs.edit { putString(KEY_ZOMBIE_PURSUIT, "${size.name},$gameId") }
+    }
+
+    /**
+     * Removes the stored zombie pursuit, any one when [gameId] is null, otherwise only that game's;
+     * writes nothing when there is nothing to remove.
+     */
+    fun clearZombiePursuit(gameId: Int? = null) {
+        if (!prefs.contains(KEY_ZOMBIE_PURSUIT)) return
+        if (gameId != null && zombiePursuit?.gameId != gameId) return
+        prefs.edit { remove(KEY_ZOMBIE_PURSUIT) }
     }
 
     /** Best time in milliseconds for [size], or null when the board was never won. */
@@ -119,6 +190,9 @@ class GamePreferences(context: Context) {
         matchSize = matchSize,
         matchMovesPerTurn = matchMovesPerTurn,
         matchMode = matchMode,
+        zombieProgress = prefs.getString(KEY_ZOMBIE_PROGRESS, null),
+        boardHardness = boardHardness,
+        essence = essence,
     )
 
     /**
@@ -141,6 +215,9 @@ class GamePreferences(context: Context) {
             backup.matchSize?.let { putString(KEY_MATCH_SIZE, it.name) }
             backup.matchMovesPerTurn?.let { putInt(KEY_MATCH_MOVES, it) }
             backup.matchMode?.let { putString(KEY_MATCH_MODE, it.name) }
+            backup.zombieProgress?.let { putString(KEY_ZOMBIE_PROGRESS, ZombieProgress.parse(it).serialize()) }
+            backup.boardHardness?.takeIf { it in 0..BoardSize.HARD_LEVELS }?.let { putInt(KEY_BOARD_HARDNESS, it) }
+            backup.essence?.let { putBoolean(KEY_ESSENCE, it) }
         }
         syncBestTimes()
     }
@@ -179,9 +256,18 @@ class GamePreferences(context: Context) {
         const val KEY_MATCH_SIZE = "match_size"
         const val KEY_MATCH_MOVES = "match_moves_per_turn"
         const val KEY_MATCH_MODE = "match_mode"
+        const val KEY_FROZEN_SIZE = "frozen_size"
         const val KEY_RANDOM_WALLS = "random_walls"
+        const val KEY_ESSENCE = "essence_mode"
+        const val KEY_BOARD_HARDNESS = "board_hardness"
         const val KEY_GAME_STATS = "game_stats"
         const val KEY_SAVED_GAME = "saved_game"
+        const val KEY_ZOMBIE_PROGRESS = "zombie_progress"
+        const val KEY_ZOMBIE_SIZE = "zombie_size"
+        const val KEY_ZOMBIE_PURSUIT = "zombie_pursuit"
         const val NO_TIME = -1L
     }
 }
+
+/** A zombie pursuit in progress: its board [size] and the [gameId] it had in the view model. */
+data class ZombiePursuit(val size: BoardSize, val gameId: Int)

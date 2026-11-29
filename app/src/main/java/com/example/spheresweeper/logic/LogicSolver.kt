@@ -122,6 +122,14 @@ class LogicSolver(val neighbors: Array<IntArray>, present: BooleanArray? = null)
     var markedCount: Int = 0
         private set
 
+    /**
+     * Reasoning steps since [load]: successful uses of rule 2 (a pair of constraints) and of rule 3 (the
+     * mine counter). The solver only tries them once no single constraint resolves anything, so this
+     * counts the moves that need more than one number. Only counted, it changes no deduction.
+     */
+    var reasoningSteps: Int = 0
+        private set
+
     val unknownCount: Int get() = presentCount - revealedCount - markedCount
 
     /** True once every present safe cell is revealed. */
@@ -212,6 +220,7 @@ class LogicSolver(val neighbors: Array<IntArray>, present: BooleanArray? = null)
         steps = 0
         revealedCount = 0
         markedCount = 0
+        reasoningSteps = 0
         inSingle.fill(false)
         singleTop = 0
         inPair.fill(false)
@@ -360,6 +369,7 @@ class LogicSolver(val neighbors: Array<IntArray>, present: BooleanArray? = null)
         for (i in 0 until safeCount) {
             if (state[safeBuffer[i]] == UNKNOWN) flood(safeBuffer[i])
         }
+        reasoningSteps++
         return true
     }
 
@@ -372,12 +382,14 @@ class LogicSolver(val neighbors: Array<IntArray>, present: BooleanArray? = null)
             for (cell in 0 until cellCount) {
                 if (state[cell] == UNKNOWN) flood(cell)
             }
+            reasoningSteps++
             return true
         }
         if (left == unknown) {
             for (cell in 0 until cellCount) {
                 if (state[cell] == UNKNOWN) markMine(cell)
             }
+            reasoningSteps++
             return true
         }
         return false

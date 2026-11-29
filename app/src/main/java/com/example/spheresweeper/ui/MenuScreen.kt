@@ -72,6 +72,7 @@ import com.example.spheresweeper.R
 import com.example.spheresweeper.logic.BoardSize
 import com.example.spheresweeper.logic.Campaign
 import com.example.spheresweeper.logic.CampaignProgress
+import com.example.spheresweeper.logic.EssenceGame
 import com.example.spheresweeper.logic.MatchEngine
 import com.example.spheresweeper.logic.MatchMode
 import com.example.spheresweeper.logic.SaveBackup
@@ -156,7 +157,11 @@ fun MenuScreen(vm: GameViewModel) {
                     Spacer(Modifier.height(20.dp))
                     BoardList(vm)
                     Spacer(Modifier.height(20.dp))
+                    FrozenSection(vm)
+                    Spacer(Modifier.height(20.dp))
                     MatchSection(vm)
+                    Spacer(Modifier.height(20.dp))
+                    ZombieSection(vm)
                 }
             }
         } else {
@@ -184,7 +189,11 @@ fun MenuScreen(vm: GameViewModel) {
                     Spacer(Modifier.height(20.dp))
                     BoardList(vm)
                     Spacer(Modifier.height(24.dp))
+                    FrozenSection(vm)
+                    Spacer(Modifier.height(24.dp))
                     MatchSection(vm)
+                    Spacer(Modifier.height(24.dp))
+                    ZombieSection(vm)
                     Spacer(Modifier.height(24.dp))
                     SettingsSection(vm, onExport, onImport)
                     Spacer(Modifier.height(12.dp))
@@ -255,20 +264,55 @@ private fun MenuOrb(geometry: SphereGeometry, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Free play: the hardness of the boards as a radio group ([HARD_MENU_LEVELS]), one card per board size
+ * and the switches of walls and the "Esencja" mode. The cards show the records of the chosen hardness
+ * and mode; sizes the chosen hardness or mode does not offer are left out.
+ */
 @Composable
 private fun ColumnScope.BoardList(vm: GameViewModel) {
     SectionTitle(stringResource(R.string.menu_free_play))
     val sizes = BoardSize.values()
     val colors = themeColors
+    val hardness = vm.boardHardness
+    ChoiceLabel(stringResource(R.string.hard_boards_label))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for (level in HARD_MENU_LEVELS) {
+            ChoiceChip(
+                text = stringResource(hardnessNameRes(level)),
+                selected = level == hardness,
+                onClick = { vm.updateBoardHardness(level) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+    Spacer(Modifier.height(6.dp))
+    Text(
+        text = stringResource(R.string.hard_boards_desc),
+        style = MaterialTheme.typography.bodySmall,
+        color = colors.textSecondary,
+        modifier = Modifier.padding(start = 2.dp),
+    )
+    Spacer(Modifier.height(12.dp))
+    // In the "Esencja" mode the cards show its own records, and sizes without the mode are left out;
+    // hard boards likewise leave out the sizes without them.
+    val essence = vm.essence
     for (index in sizes.indices) {
         val boardSize = sizes[index]
-        BoardCard(
-            boardSize = boardSize,
-            accent = boardAccent(index, sizes.size, colors),
-            best = vm.bestTimes[boardSize],
-            onClick = { vm.startGame(boardSize) },
-        )
-        Spacer(Modifier.height(10.dp))
+        if ((!essence || EssenceGame.supports(boardSize)) && (hardness == 0 || boardSize.supportsHard)) {
+            BoardCard(
+                boardSize = boardSize,
+                accent = boardAccent(index, sizes.size, colors),
+                best = vm.bestTimeMillis(boardSize, essence, hardness),
+                onClick = { vm.startGame(boardSize) },
+            )
+            Spacer(Modifier.height(10.dp))
+        }
     }
     SettingRow(
         title = stringResource(R.string.setting_random_walls),
@@ -276,6 +320,109 @@ private fun ColumnScope.BoardList(vm: GameViewModel) {
         checked = vm.randomWalls,
         onCheckedChange = { vm.updateRandomWalls(it) },
     )
+    Spacer(Modifier.height(10.dp))
+    SettingRow(
+        title = stringResource(R.string.setting_essence),
+        description = stringResource(R.string.setting_essence_desc),
+        checked = essence,
+        onCheckedChange = { vm.updateEssence(it) },
+    )
+}
+
+/**
+ * Frozen puzzles ("Zastygła kula"): a card with the rules in short, the board size as a radio group,
+ * the record of the chosen size and a button that starts a puzzle. The size lives in the view model;
+ * the walls follow the free-play switch above. The record comes from the puzzle's own statistics, not
+ * from the free-game best times.
+ */
+@Composable
+private fun ColumnScope.FrozenSection(vm: GameViewModel) {
+    SectionTitle(stringResource(R.string.frozen_section))
+    val shape = RoundedCornerShape(18.dp)
+    val colors = themeColors
+    val accent = colors.secondary
+    val best = vm.stats.frozenTotals(vm.frozenSize).bestTimeMillis
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.panel.copy(alpha = CARD_PANEL_ALPHA))
+            .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.16f), accent.copy(alpha = 0f))))
+            .border(1.dp, accent.copy(alpha = 0.45f), shape)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            HexBadge(accent, Modifier.size(38.dp))
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.frozen_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.textPrimary,
+                )
+                Text(
+                    text = stringResource(R.string.frozen_card_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.frozen_rules),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.textSecondary,
+        )
+        Spacer(Modifier.height(12.dp))
+        ChoiceLabel(stringResource(R.string.frozen_size))
+        val sizes = BoardSize.values().toList()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectableGroup(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (row in sizes.chunked(MATCH_SIZE_COLUMNS)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (boardSize in row) {
+                        ChoiceChip(
+                            text = stringResource(boardNameRes(boardSize)),
+                            selected = boardSize == vm.frozenSize,
+                            onClick = { vm.updateFrozenSize(boardSize) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    for (k in row.size until MATCH_SIZE_COLUMNS) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = stringResource(R.string.best_label),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textMuted,
+                modifier = Modifier.weight(1f),
+            )
+            if (best != null) {
+                Text(text = formatDuration(best), style = numberTextStyle(16f, colors.gold))
+            } else {
+                Text(
+                    text = stringResource(R.string.best_time_none),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted,
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        GlowTextButton(
+            text = stringResource(R.string.frozen_start),
+            onClick = { vm.startFrozen() },
+            modifier = Modifier.fillMaxWidth(),
+            primary = true,
+            accent = colors.primary,
+        )
+    }
 }
 
 /**
@@ -411,7 +558,7 @@ private const val MATCH_SIZE_COLUMNS = 2
 
 /** Title of a group of choices in the match card. */
 @Composable
-private fun ChoiceLabel(text: String) {
+internal fun ChoiceLabel(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelLarge,
@@ -425,7 +572,7 @@ private fun ChoiceLabel(text: String) {
  * with a light accent tint when [selected]. [description] replaces [text] for accessibility services.
  */
 @Composable
-private fun ChoiceChip(
+internal fun ChoiceChip(
     text: String,
     selected: Boolean,
     onClick: () -> Unit,
@@ -477,6 +624,23 @@ internal fun boardAccent(index: Int, count: Int, colors: UiPalette): Color {
     return lerp(stops[k], stops[k + 1], scaled - k)
 }
 
+/**
+ * Hardness levels the free-play menu offers: plain, hard and very hard boards
+ * ([com.example.spheresweeper.logic.FreeGameSpec.hardness]). Level 1 exists but has no menu entry.
+ */
+private val HARD_MENU_LEVELS = listOf(0, 2, 3)
+
+/**
+ * Name of the board hardness [level] ([com.example.spheresweeper.logic.FreeGameSpec.hardness]), 0 for
+ * plain boards.
+ */
+internal fun hardnessNameRes(level: Int): Int = when (level) {
+    1 -> R.string.hard_level_1
+    2 -> R.string.hard_level_2
+    3 -> R.string.hard_level_3
+    else -> R.string.hard_level_0
+}
+
 /** Display name of [size] on the board cards and in the statistics. */
 internal fun boardNameRes(size: BoardSize): Int = when (size) {
     BoardSize.TINY -> R.string.board_tiny
@@ -490,7 +654,7 @@ internal fun boardNameRes(size: BoardSize): Int = when (size) {
 }
 
 @Composable
-private fun SectionTitle(text: String) {
+internal fun SectionTitle(text: String) {
     Text(
         text = text.uppercase(),
         style = MaterialTheme.typography.titleSmall,

@@ -15,9 +15,13 @@ class GameSnapshotTest {
      * Cells 0..11 in a row, each the neighbour of the next, with mines on [mines], opened at 0. With the
      * default mines the start reveals 0..3; 5..7 and 9..11 are safe.
      */
-    private fun rowBoard(mines: IntArray = intArrayOf(4, 8), lives: Int = 1): MinesweeperBoard {
+    private fun rowBoard(
+        mines: IntArray = intArrayOf(4, 8),
+        lives: Int = 1,
+        silentCells: BooleanArray? = null,
+    ): MinesweeperBoard {
         val neighbors = Array(ROW) { cell -> listOf(cell - 1, cell + 1).filter { it in 0 until ROW }.toIntArray() }
-        val board = MinesweeperBoard(neighbors, mines.size, lives = lives)
+        val board = MinesweeperBoard(neighbors, mines.size, lives = lives, silentCells = silentCells)
         board.startWith(mines, 0)
         return board
     }
@@ -128,6 +132,80 @@ class GameSnapshotTest {
         assertNull(GameSnapshot.parse(text.replaceFirst("V,${GameSnapshot.VERSION}", "V,${GameSnapshot.VERSION + 1}")))
         assertNull(GameSnapshot.parse(text.replaceFirst("V,${GameSnapshot.VERSION}", "V,0")))
         assertNull(GameSnapshot.parse(text.substringAfter(";")))
+    }
+
+    @Test
+    fun aVersionOneSnapshotOfABoardWithoutSilentCellsIsContinued() {
+        // Version 1 differs only in the autopilot flags and the silent cells, which a plain free game,
+        // a match and a campaign level do not have.
+        val v1 = "V,${GameSnapshot.OLD_VERSION}"
+        val free = freeSnapshot()
+        val parsed = GameSnapshot.parse(free.serialize().replaceFirst("V,${GameSnapshot.VERSION}", v1))
+        assertEquals(free, parsed)
+        assertTrue(parsed!!.serialize().startsWith("V,${GameSnapshot.VERSION};"))
+        val match = matchSnapshot(listOf(SnapshotMove(SnapshotAction.REVEAL, 6), SnapshotMove(SnapshotAction.CLAIM, 4)))
+        assertEquals(match, GameSnapshot.parse(match.serialize().replaceFirst("V,${GameSnapshot.VERSION}", v1)))
+        val level = freeSnapshot().copy(mode = GameMode.Level(Campaign.all.first().id))
+        assertEquals(level, GameSnapshot.parse(level.serialize().replaceFirst("V,${GameSnapshot.VERSION}", v1)))
+    }
+
+    @Test
+    fun aVersionOneSnapshotIsReplayedOnTheRebuiltBoard() {
+        // A game stored by version 1: its fingerprint, without silent cells, is that of the board now.
+        val played = rowBoard()
+        assertTrue(played.toggleFlag(4))
+        assertTrue(played.reveal(6) != MoveResult.NOTHING)
+        val text = freeSnapshot(fingerprint = GameSnapshot.fingerprint(played)).serialize()
+            .replaceFirst("V,${GameSnapshot.VERSION}", "V,${GameSnapshot.OLD_VERSION}")
+        val restored = GameSnapshot.parse(text)!!
+        val rebuilt = rowBoard()
+        assertEquals(restored.fingerprint, GameSnapshot.fingerprint(rebuilt))
+        assertTrue(restored.replayOn(rebuilt))
+        for (cell in 0 until ROW) assertEquals("revealed $cell", played.isRevealed(cell), rebuilt.isRevealed(cell))
+    }
+
+    @Test
+    fun aVersionOneSnapshotWithSilentCellsOrTheAutopilotIsDropped() {
+        // Version 1 stored the autopilot's flags as the player's, and its fingerprint left out silent cells.
+        fun asV1(snapshot: GameSnapshot) =
+            snapshot.serialize().replaceFirst("V,${GameSnapshot.VERSION}", "V,${GameSnapshot.OLD_VERSION}")
+        // Frozen puzzles are the boards with silent cells.
+        val frozen = freeSnapshot().copy(mode = GameMode.Frozen(BoardSize.SMALL, 5L, true))
+        assertEquals(frozen, GameSnapshot.parse(frozen.serialize()))
+        assertNull(GameSnapshot.parse(asV1(frozen)))
+        // An Essence game may hold autopilot flags stored as the player's.
+        val essence = freeSnapshot().copy(mode = GameMode.Free(BoardSize.MEDIUM, -42L, 3, true, essence = true))
+        assertEquals(essence, GameSnapshot.parse(essence.serialize()))
+        assertNull(GameSnapshot.parse(asV1(essence)))
+        // The autopilot flag tag did not exist in version 1.
+        val autopilot = freeSnapshot(listOf(SnapshotMove(SnapshotAction.AUTOPILOT_FLAG, 4)))
+        assertEquals(autopilot, GameSnapshot.parse(autopilot.serialize()))
+        assertNull(GameSnapshot.parse(asV1(autopilot)))
+    }
+
+    @Test
+    fun autopilotFlagsKeepTheirTagAndReplayLikeFlags() {
+        val played = rowBoard()
+        assertTrue(played.toggleFlag(4))
+        assertTrue(played.toggleFlag(8))
+        assertTrue(played.toggleFlag(8))
+        val moves = listOf(
+            SnapshotMove(SnapshotAction.AUTOPILOT_FLAG, 4),
+            SnapshotMove(SnapshotAction.AUTOPILOT_FLAG, 8),
+            SnapshotMove(SnapshotAction.FLAG, 8),
+        )
+        val snapshot = freeSnapshot(moves, GameSnapshot.fingerprint(played))
+        val text = snapshot.serialize()
+        assertTrue(text, text.endsWith(";M,G4,G8,F8"))
+        val restored = GameSnapshot.parse(text)!!
+        assertEquals(snapshot, restored)
+        val rebuilt = rowBoard()
+        assertTrue(restored.replayOn(rebuilt))
+        for (cell in 0 until ROW) assertEquals("flagged $cell", played.isFlagged(cell), rebuilt.isFlagged(cell))
+        // A match has no flags, the autopilot's included.
+        val matchText = matchSnapshot(listOf(SnapshotMove(SnapshotAction.CLAIM, 4))).serialize()
+        assertNull(GameSnapshot.parse(matchText.replace("M,M4", "M,G4")))
+        assertFalse(matchSnapshot(listOf(SnapshotMove(SnapshotAction.AUTOPILOT_FLAG, 4))).replayOn(MatchEngine(rowBoard())))
     }
 
     @Test
@@ -310,6 +388,19 @@ class GameSnapshotTest {
         assertEquals(a, GameSnapshot.fingerprint(rowBoard()))
         assertNotEquals(a, GameSnapshot.fingerprint(rowBoard(intArrayOf(4, 9))))
         assertNotEquals(a, GameSnapshot.fingerprint(rowBoard(intArrayOf(4))))
+    }
+
+    @Test
+    fun theFingerprintTellsSilentCellsApart() {
+        val plain = GameSnapshot.fingerprint(rowBoard())
+        val none = BooleanArray(ROW)
+        assertEquals("no silent cell at all", plain, GameSnapshot.fingerprint(rowBoard(silentCells = none)))
+        val silent6 = BooleanArray(ROW).also { it[6] = true }
+        val silent7 = BooleanArray(ROW).also { it[7] = true }
+        val a = GameSnapshot.fingerprint(rowBoard(silentCells = silent6))
+        assertNotEquals(plain, a)
+        assertEquals(a, GameSnapshot.fingerprint(rowBoard(silentCells = silent6.copyOf())))
+        assertNotEquals(a, GameSnapshot.fingerprint(rowBoard(silentCells = silent7)))
     }
 
     @Test

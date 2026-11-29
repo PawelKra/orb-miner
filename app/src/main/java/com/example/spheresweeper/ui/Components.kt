@@ -293,6 +293,25 @@ fun DrawScope.drawBulbIcon(color: Color) {
     )
 }
 
+/** Lightning bolt: "autopilot". Filled when [on], only its outline otherwise. */
+fun DrawScope.drawAutopilotIcon(color: Color, on: Boolean) {
+    val w = size.minDimension
+    val bolt = Path().apply {
+        moveTo(w * 0.58f, w * 0.04f)
+        lineTo(w * 0.18f, w * 0.56f)
+        lineTo(w * 0.46f, w * 0.56f)
+        lineTo(w * 0.38f, w * 0.96f)
+        lineTo(w * 0.82f, w * 0.40f)
+        lineTo(w * 0.54f, w * 0.40f)
+        close()
+    }
+    if (on) {
+        drawPath(bolt, color)
+    } else {
+        drawPath(bolt, color, style = Stroke(width = w * 0.08f, join = StrokeJoin.Round))
+    }
+}
+
 /** Five-pointed star: "campaign star". With [filled] false only the outline is drawn. */
 fun DrawScope.drawStarIcon(color: Color, filled: Boolean = true) {
     val outer = size.minDimension * 0.5f

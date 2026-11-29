@@ -114,7 +114,7 @@
     <string name="how_to_number_title">Number</string>
     <string name="how_to_number">A number on a revealed cell tells how many mines are among its neighbours. In the picture, two mines touch the cell with the 2.</string>
     <string name="how_to_flag_title">Flag</string>
-    <string name="how_to_flag">A flag marks a cell you think holds a mine. Double tap a covered cell to place or remove a flag. If you turn on “Flag by long press” in the settings, hold the cell instead. Hold a revealed number to flag the covered cells around it when all of them must be mines.</string>
+    <string name="how_to_flag">A flag marks a cell you think holds a mine. Double tap a covered cell to place or remove a flag. You can also tap and then immediately press and hold the same covered cell. This gesture places a flag and never reveals the cell. If you turn on “Flag by long press” in the settings, hold the cell instead. Hold a revealed number to flag the covered cells around it when all of them must be mines.</string>
     <string name="how_to_wall_title">Wall</string>
     <string name="how_to_wall">Cells on the two sides of a wall do not see each other. A number does not count a mine behind a wall, and reveals do not spread through it. In the picture, the 1 counts only the mine above it.</string>
     <string name="how_to_passage_title">Passage</string>
@@ -139,4 +139,22 @@
 
     <string name="setting_random_walls">Walls and rooms in free play</string>
     <string name="setting_random_walls_desc">Turn off to draw boards without walls and rooms. The campaign stays the same.</string>
+
+    <string name="zombie_section">Pursuit</string>
+    <string name="zombie_title">Zombies — Pursuit</string>
+    <string name="zombie_card_subtitle">A horde eats the revealed cells. Reveal new ones faster than it devours them.</string>
+    <string name="zombie_rules">The horde sets off from the start cell 15 s after your first move and eats revealed cells one by one. Walls stop it and portals let it through. It does not eat covered cells, but when it gets stuck it slowly crosses them. It eats zeros fastest, numbers slower and barricades slowest. Only exploded mines and flags proved by the visible numbers or the mine counter form a barricade. You lose when it eats the last number with a covered cell in range. A hint speeds the horde up. A win raises your level and a loss lowers it. After your first move, leaving the game or the system closing the app counts as a loss.</string>
+    <string name="zombie_level_info">Level %1$d of %2$d</string>
+    <string name="zombie_level_info_best">Level %1$d of %2$d · best survived: %3$d</string>
+    <string name="zombie_level">Level %1$d</string>
+    <string name="zombie_advantage">%1$d s ahead</string>
+    <string name="zombie_advantage_desc">Level %1$d. The horde catches you in %2$d s if you reveal nothing.</string>
+    <string name="zombie_stalled">Horde stuck</string>
+    <string name="zombie_stalled_desc">Level %1$d. The horde is stuck and cannot reach the last numbers with a covered cell in range.</string>
+    <string name="zombie_result_won">You escaped!</string>
+    <string name="zombie_result_overrun">The horde caught you</string>
+    <string name="zombie_result_level_won">Level %1$d survived. Next game: level %2$d.</string>
+    <string name="zombie_result_level_lost">Level %1$d. Next game: level %2$d.</string>
+    <string name="how_to_zombie_title">Zombies — Pursuit</string>
+    <string name="how_to_zombie">You play alone against the clock. 15 s after your first move a horde sets off from the start cell and eats revealed cells one by one, further and further from the start. Walls stop it and portals let it through. It does not eat covered cells, but when it gets stuck it slowly crosses them. An eaten cell turns green but still shows its number, and you can still play on it. The horde eats a zero fastest, a number slower and a barricade slowest. Exploded mines and flags proved by the visible numbers or the mine counter form a barricade. A wrong flag or a correct guess does not slow the horde. You lose when the horde eats the last revealed number with a covered cell in range. You win when you reveal every safe cell. The bar in the corner shows how many seconds ahead you are, and an arrow at the edge of the ball points to the horde on the far side. A hint speeds the horde up. The speed of the horde follows your pace in free play and your level. A win raises the level and a loss lowers it. After your first move, leaving the game or the system closing the app counts as a loss. The board feature cards open only before your first move. Pursuits count neither in the statistics nor in the best times.</string>
 </resources>

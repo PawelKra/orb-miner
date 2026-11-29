@@ -324,6 +324,92 @@ class GameStatsTest {
         assertEquals(0L, StatsTotals.EMPTY.add(won = true, timeMillis = -3L).winTimeSumMillis)
     }
 
+    // ---------------------------------------------------------------- games without a time
+
+    private val essenceLarge = GameMode.Free(BoardSize.LARGE, 9L, 0, false, essence = true)
+
+    @Test
+    fun aWinWithoutATimeCountsAsPlayedAndWonButNotInTheTimes() {
+        val stats = GameStats.EMPTY
+            .add(GameRecord(1L, essenceLarge, won = true, timeMillis = 30_000L, livesLost = 0, hintsUsed = 0))
+            .add(GameRecord(2L, essenceLarge, won = true, timeMillis = null, livesLost = 0, hintsUsed = 0))
+            .add(GameRecord(3L, essenceLarge, won = true, timeMillis = 50_000L, livesLost = 1, hintsUsed = 0))
+        val t = stats.essenceTotals(BoardSize.LARGE)
+        assertEquals(3, t.played)
+        assertEquals(3, t.wins)
+        assertEquals(1, t.untimedWins)
+        assertEquals(2, t.timedWins)
+        assertEquals(30_000L, t.bestTimeMillis)
+        assertEquals(80_000L, t.winTimeSumMillis)
+        assertEquals(40_000L, t.averageWinMillis)
+        assertEquals(1.0, t.winRate!!, 0.0)
+        assertEquals(3, t.currentStreak)
+        assertEquals(3, t.bestStreak)
+        assertTrue(t.isConsistent)
+        assertEquals(StatsTotals.EMPTY, stats.totals(BoardSize.LARGE))
+    }
+
+    @Test
+    fun onlyUntimedWinsGiveNoBestOrAverageTime() {
+        val t = StatsTotals.EMPTY.add(won = true, timeMillis = null).add(won = true, timeMillis = null)
+        assertEquals(StatsTotals(played = 2, wins = 2, currentStreak = 2, bestStreak = 2, untimedWins = 2), t)
+        assertNull(t.bestTimeMillis)
+        assertNull(t.averageWinMillis)
+        assertTrue(t.isConsistent)
+        // A loss without a time is an ordinary loss.
+        val lost = t.add(won = false, timeMillis = null)
+        assertEquals(3, lost.played)
+        assertEquals(0, lost.currentStreak)
+        assertEquals(2, lost.untimedWins)
+        // A timed win after them sets the first best time and the average over timed wins only.
+        val timed = lost.add(won = true, timeMillis = 9_000L)
+        assertEquals(9_000L, timed.bestTimeMillis)
+        assertEquals(9_000L, timed.averageWinMillis)
+        assertEquals(2, timed.untimedWins)
+    }
+
+    @Test
+    fun untimedWinsSurviveTheTextForm() {
+        val stats = GameStats.EMPTY
+            .add(GameRecord(1L, essenceLarge, won = true, timeMillis = 30_000L, livesLost = 0, hintsUsed = 0))
+            .add(GameRecord(2L, essenceLarge, won = true, timeMillis = null, livesLost = 0, hintsUsed = 0))
+        val text = stats.serialize()
+        assertTrue(text, text.contains(";T,E,LARGE,2,2,30000,30000,2,2,1;"))
+        assertTrue(text, text.contains(";G,2,1,-,0,0,E,LARGE,9,0,0"))
+        val parsed = GameStats.parse(text)
+        assertEquals(stats, parsed)
+        assertNull(parsed.history.last().timeMillis)
+        // Totals rebuilt from the history alone count the untimed win the same way.
+        val historyOnly = text.split(";").filter { !it.startsWith("T,") }.joinToString(";")
+        assertEquals(stats.essenceTotals(BoardSize.LARGE), GameStats.parse(historyOnly).essenceTotals(BoardSize.LARGE))
+    }
+
+    @Test
+    fun totalsWithoutUntimedWinsKeepTheirOldForm() {
+        val stats = GameStats.EMPTY.add(free(BoardSize.SMALL, won = true, time = 4_000L))
+        assertTrue(stats.serialize(), stats.serialize().contains("T,F,SMALL,1,1,4000,4000,1,1;"))
+        assertEquals(0, GameStats.parse("V,1;T,F,SMALL,1,1,4000,4000,1,1").totals(BoardSize.SMALL).untimedWins)
+    }
+
+    @Test
+    fun brokenUntimedWinsAreSkipped() {
+        val broken = listOf(
+            // Zero, negative or not a number: never written.
+            "V,1;T,E,LARGE,2,2,30000,30000,2,2,0",
+            "V,1;T,E,LARGE,2,2,30000,30000,2,2,-1",
+            "V,1;T,E,LARGE,2,2,30000,30000,2,2,x",
+            // More untimed wins than wins, or a best time without a timed win.
+            "V,1;T,E,LARGE,2,1,30000,30000,1,1,2",
+            "V,1;T,E,LARGE,1,1,30000,30000,1,1,1",
+            // Untimed wins only, yet a best time.
+            "V,1;T,E,LARGE,1,1,30000,0,1,1,1",
+            "V,1;T,E,LARGE,2,2,30000,30000,2,2,1,1",
+        )
+        for (text in broken) assertTrue(text, GameStats.parse(text).isEmpty)
+        val good = GameStats.parse("V,1;T,E,LARGE,1,1,-,0,1,1,1").essenceTotals(BoardSize.LARGE)
+        assertEquals(StatsTotals(1, 1, null, 0L, 1, 1, untimedWins = 1), good)
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun aFreeGameWithRoomsButNoWallsIsRejected() {
         GameMode.Free(BoardSize.SMALL, 1L, rooms = 3, walls = false)

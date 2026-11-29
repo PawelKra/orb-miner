@@ -30,6 +30,11 @@ import kotlin.math.roundToInt
  *   size stays within [BoardLayout.maxRoomCount] for its [frequency], [islands] and [OCEAN_SHARE].
  *   The counts give enough passages for about half of [lineCells] or more on average, while a room
  *   keeps over 30 cells on average.
+ * - [hardRoomReasoning], [hardOpenReasoning]: reasoning steps ([LogicSolver.reasoningSteps]) a hard
+ *   board of the hardest level aims at, with rooms and without; see [hardReasoning]. A plain no-guess
+ *   board needs about 1 to 4 of them.
+ * - [hardMaxProposals]: proposals the search for the hardest level may solve; see [hardProposals]. 0
+ *   for a size without hard boards ([supportsHard]).
  */
 enum class BoardSize(
     val frequency: Int,
@@ -44,6 +49,9 @@ enum class BoardSize(
     val portals: Int,
     val locks: Int,
     val rooms: Int,
+    val hardRoomReasoning: Int = 0,
+    val hardOpenReasoning: Int = 0,
+    val hardMaxProposals: Int = 0,
 ) {
     TINY(
         frequency = 2, mines = 7, lives = 1, hints = 0, walls = 0, wallMaxLength = 0, farCells = 0, lineCells = 0,
@@ -52,30 +60,37 @@ enum class BoardSize(
     SMALL(
         frequency = 3, mines = 17, lives = 1, hints = 1, walls = 2, wallMaxLength = 4, farCells = 3, lineCells = 2,
         islands = 0, portals = 0, locks = 0, rooms = 3,
+        hardRoomReasoning = 4, hardOpenReasoning = 5, hardMaxProposals = 1500,
     ),
     MEDIUM(
         frequency = 4, mines = 32, lives = 2, hints = 1, walls = 3, wallMaxLength = 6, farCells = 5, lineCells = 4,
         islands = 0, portals = 0, locks = 0, rooms = 4,
+        hardRoomReasoning = 6, hardOpenReasoning = 10, hardMaxProposals = 2500,
     ),
     LARGE(
         frequency = 5, mines = 53, lives = 3, hints = 2, walls = 4, wallMaxLength = 8, farCells = 8, lineCells = 6,
         islands = 0, portals = 1, locks = 2, rooms = 6,
+        hardRoomReasoning = 10, hardOpenReasoning = 18, hardMaxProposals = 3000,
     ),
     HUGE(
         frequency = 6, mines = 80, lives = 4, hints = 2, walls = 5, wallMaxLength = 10, farCells = 11, lineCells = 8,
         islands = 0, portals = 1, locks = 3, rooms = 8,
+        hardRoomReasoning = 13, hardOpenReasoning = 26, hardMaxProposals = 4000,
     ),
     GIANT(
         frequency = 8, mines = 145, lives = 5, hints = 3, walls = 7, wallMaxLength = 14, farCells = 18, lineCells = 12,
         islands = 0, portals = 2, locks = 5, rooms = 11,
+        hardRoomReasoning = 20, hardOpenReasoning = 40, hardMaxProposals = 6000,
     ),
     MEGA(
         frequency = 9, mines = 187, lives = 6, hints = 3, walls = 8, wallMaxLength = 16, farCells = 22, lineCells = 14,
         islands = 0, portals = 2, locks = 6, rooms = 14,
+        hardRoomReasoning = 25, hardOpenReasoning = 52, hardMaxProposals = 7000,
     ),
     GARGANTUAN(
         frequency = 10, mines = 235, lives = 7, hints = 4, walls = 9, wallMaxLength = 18, farCells = 27, lineCells = 16,
         islands = 0, portals = 3, locks = 8, rooms = 17,
+        hardRoomReasoning = 28, hardOpenReasoning = 60, hardMaxProposals = 8000,
     );
 
     val cellCount: Int get() = 10 * frequency * frequency + 2
@@ -109,7 +124,40 @@ enum class BoardSize(
         return (density * land).roundToInt()
     }
 
+    /** True when free games of this size can be hard ([FreeGameSpec.hardness] above 0). */
+    val supportsHard: Boolean get() = hardMaxProposals > 0
+
+    /**
+     * Reasoning steps a hard board of [level] (1..[HARD_LEVELS]) aims at: [level] thirds of
+     * [hardRoomReasoning] for a board with rooms ([withRooms]), of [hardOpenReasoning] without, rounded
+     * up. Rooms, not walls, decide: the search keeps every mine in its room, which leaves it fewer
+     * moves, while a board with walls but no rooms (drawn after failed attempts with rooms) reaches the
+     * target of an open board as easily. The search in [NoGuessGenerator.generate] stops at the target,
+     * so a board can come out below it when its proposals run out.
+     */
+    fun hardReasoning(withRooms: Boolean, level: Int): Int {
+        require(supportsHard) { "$this has no hard boards" }
+        require(level in 1..HARD_LEVELS) { "hard level $level outside 1..$HARD_LEVELS" }
+        val full = if (withRooms) hardRoomReasoning else hardOpenReasoning
+        return (full * level + HARD_LEVELS - 1) / HARD_LEVELS
+    }
+
+    /**
+     * Proposals the search for a hard board of [level] (1..[HARD_LEVELS]) may solve:
+     * [hardMaxProposals] for the hardest level, ([level] + 1) quarters of it below. Lower levels reach
+     * their smaller targets after fewer proposals, so their limit is lower and only cuts the rare board
+     * whose search would get stuck.
+     */
+    fun hardProposals(level: Int): Int {
+        require(supportsHard) { "$this has no hard boards" }
+        require(level in 1..HARD_LEVELS) { "hard level $level outside 1..$HARD_LEVELS" }
+        return hardMaxProposals * (level + 1) / (HARD_LEVELS + 1)
+    }
+
     companion object {
+        /** Levels of hard boards, 1 the mildest; 0 stands for a plain board. */
+        const val HARD_LEVELS = 3
+
         /**
          * Share of the sphere the ocean covers in a free game of a size with [islands], passed to
          * [BoardLayout.generate]. Smaller than [BoardLayout.CAMPAIGN_OCEAN_SHARE], so more of a free

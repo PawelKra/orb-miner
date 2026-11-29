@@ -6,14 +6,18 @@ package com.example.spheresweeper.logic
  *
  * Every field is optional: null (or an empty [bestTimes]) means the backup does not carry it.
  * [campaignProgress] holds the text of [CampaignProgress.serialize] and [gameStats] the text of
- * [GameStats.serialize]; [themeId] is the identifier of a theme, unchecked here.
+ * [GameStats.serialize]; [themeId] is the identifier of a theme, unchecked here. [zombieProgress] holds
+ * the text of [ZombieProgress.serialize]; backups written before the zombie pursuit have none.
+ * [boardHardness] is the hardness chosen for free games ([FreeGameSpec.hardness]) and [essence] whether
+ * free games start with the autopilot of the "Esencja" mode; backups written before these choices have
+ * neither, and a restore then keeps the stored choices (the defaults on a new install).
  *
  * File format, version [VERSION]: UTF-8 text, one entry per line. The first line is [HEADER], then
  * `key=value` lines in any order:
  * - `version=1` (required);
  * - `best.<BoardSize name>=<milliseconds>` for each board size with a best time;
  * - `campaign=`, `stats=`, `theme=`, `flagByLongPress=`, `haptics=`, `randomWalls=`, `matchSize=`,
- *   `matchMovesPerTurn=`, `matchMode=`.
+ *   `matchMovesPerTurn=`, `matchMode=`, `zombie=`, `boardHardness=`, `essence=`.
  *
  * A value runs from the first `=` to the end of the line. In it `%`, line breaks and other control
  * characters are written as `%XX` (two upper-case hex digits of the character code), so values of any
@@ -30,6 +34,9 @@ data class SaveBackup(
     val matchSize: BoardSize? = null,
     val matchMovesPerTurn: Int? = null,
     val matchMode: MatchMode? = null,
+    val zombieProgress: String? = null,
+    val boardHardness: Int? = null,
+    val essence: Boolean? = null,
 ) {
 
     /** The backup as file text in the format described on [SaveBackup]; fields that are null are left out. */
@@ -53,6 +60,9 @@ data class SaveBackup(
         put(KEY_MATCH_SIZE, matchSize?.name)
         put(KEY_MATCH_MOVES, matchMovesPerTurn)
         put(KEY_MATCH_MODE, matchMode?.name)
+        put(KEY_ZOMBIE, zombieProgress)
+        put(KEY_BOARD_HARDNESS, boardHardness)
+        put(KEY_ESSENCE, essence)
         return lines.joinToString("\n", postfix = "\n")
     }
 
@@ -74,6 +84,9 @@ data class SaveBackup(
         private const val KEY_MATCH_SIZE = "matchSize"
         private const val KEY_MATCH_MOVES = "matchMovesPerTurn"
         private const val KEY_MATCH_MODE = "matchMode"
+        private const val KEY_ZOMBIE = "zombie"
+        private const val KEY_BOARD_HARDNESS = "boardHardness"
+        private const val KEY_ESSENCE = "essence"
 
         private const val HEX = "0123456789ABCDEF"
 
@@ -82,8 +95,9 @@ data class SaveBackup(
          * - Returns null when the first non-blank line is not [HEADER], or the `version` line is missing
          *   or names another version: a newer or unknown format is not guessed at.
          * - Lines without `=`, unknown keys, best times of an unknown board size or not above 0, values
-         *   with a broken `%` escape, flags other than `true`/`false`, numbers that do not parse and
-         *   unknown board size or mode names are skipped; the field then stays null.
+         *   with a broken `%` escape, flags other than `true`/`false`, numbers that do not parse, a board
+         *   hardness outside 0..[BoardSize.HARD_LEVELS] and unknown board size or mode names are skipped;
+         *   the field then stays null.
          * - A repeated key keeps its last value.
          * - Windows line ends and a leading byte order mark are accepted.
          */
@@ -120,6 +134,10 @@ data class SaveBackup(
                 matchSize = values[KEY_MATCH_SIZE]?.trim()?.let { name -> BoardSize.values().firstOrNull { it.name == name } },
                 matchMovesPerTurn = values[KEY_MATCH_MOVES]?.trim()?.toIntOrNull(),
                 matchMode = values[KEY_MATCH_MODE]?.trim()?.let { name -> MatchMode.values().firstOrNull { it.name == name } },
+                zombieProgress = values[KEY_ZOMBIE],
+                boardHardness = values[KEY_BOARD_HARDNESS]?.trim()?.toIntOrNull()
+                    ?.takeIf { it in 0..BoardSize.HARD_LEVELS },
+                essence = values[KEY_ESSENCE]?.let(::parseFlag),
             )
         }
 
@@ -131,6 +149,7 @@ data class SaveBackup(
          *   current ones on a tie; the game histories are not combined. A free-size best time in them
          *   drops to the merged best time of that size when that one is shorter, so the statistics and
          *   the menu show the same record;
+         * - zombie pursuit: per size as in [ZombieProgress.merge];
          * - settings: the imported value, or the current one where the backup has none.
          */
         fun merge(current: SaveBackup, imported: SaveBackup): SaveBackup {
@@ -154,6 +173,9 @@ data class SaveBackup(
                 matchSize = imported.matchSize ?: current.matchSize,
                 matchMovesPerTurn = imported.matchMovesPerTurn ?: current.matchMovesPerTurn,
                 matchMode = imported.matchMode ?: current.matchMode,
+                zombieProgress = ZombieProgress.merge(current.zombieProgress, imported.zombieProgress),
+                boardHardness = imported.boardHardness ?: current.boardHardness,
+                essence = imported.essence ?: current.essence,
             )
         }
 
@@ -189,11 +211,7 @@ data class SaveBackup(
         }
 
         /** Games played over every statistics key of [text], 0 for null or unreadable text. */
-        private fun gamesPlayed(text: String?): Long {
-            val stats = GameStats.parse(text)
-            val keys = BoardSize.values().map { StatsKey.FreeSize(it) } + Branch.values().map { StatsKey.CampaignBranch(it) }
-            return keys.sumOf { stats.totals(it).played.toLong() }
-        }
+        private fun gamesPlayed(text: String?): Long = GameStats.parse(text).gamesPlayed
 
         private fun parseFlag(text: String): Boolean? = when (text.trim()) {
             "true" -> true

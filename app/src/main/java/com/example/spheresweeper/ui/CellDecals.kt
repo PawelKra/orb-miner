@@ -17,9 +17,9 @@ import kotlin.math.sqrt
 
 /**
  * Paints the marks that sit on a cell: digits, the far ring, the line number (0 included) and arrow,
- * the portal mark, closed and open padlocks, flags, mines, the dot of a plain covered cell and the
- * waves of an ocean cell. The ball renderer and flat previews (such as a legend of cell types) share
- * it, so both show exactly the same drawings.
+ * the portal mark, closed and open padlocks, flags, mines, the dot of a plain covered cell, the dash
+ * of a silent revealed cell and the waves of an ocean cell. The ball renderer and flat previews (such
+ * as a legend of cell types) share it, so both show exactly the same drawings.
  *
  * Every draw function works in decal space, independent of any sphere or board:
  * - the origin is the cell centre, x points right and y points down;
@@ -376,6 +376,17 @@ class CellDecals(
     }
 
     /**
+     * Short horizontal dash in the middle of a revealed silent cell of a frozen puzzle: the cell is safe
+     * but shows no number, and the dash tells it apart from a revealed 0, which shows nothing. [fill] is
+     * the cell's fill as drawn; the dash takes the colour [drawCoveredDot] would take on that fill.
+     */
+    fun drawSilentDash(canvas: Canvas, fill: Int, alpha: Float) {
+        iconStroke.strokeWidth = SILENT_DASH_STROKE
+        iconStroke.color = MathUtils.withAlpha(coveredDotColor(fill), alpha)
+        canvas.drawLine(-SILENT_DASH_HALF_LENGTH, 0f, SILENT_DASH_HALF_LENGTH, 0f, iconStroke)
+    }
+
+    /**
      * Two short wavy strokes of an ocean cell in the palette's wave colour. They stay inside the
      * inscribed circle, so they never cross into a neighbouring cell.
      */
@@ -514,6 +525,10 @@ class CellDecals(
         // Dot on a plain covered cell: 0.14 of a hexagon's circumradius, which is HALF_SIZE / cos 30 degrees.
         private const val HEX_CIRCUM_RADIUS = 115.47f
         private const val COVERED_DOT_RADIUS = 0.14f * HEX_CIRCUM_RADIUS
+
+        // Dash on a silent revealed cell, in decal units: about half as long as a digit is high.
+        private const val SILENT_DASH_HALF_LENGTH = 30f
+        private const val SILENT_DASH_STROKE = 12f
 
         // Ocean waves, in 22nds of a hexagon's circumradius: each 14 long with an amplitude of 2.2,
         // centred at (-6, -5) and (3, 5), drawn 1.6 wide with round caps.

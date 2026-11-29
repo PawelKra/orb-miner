@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setting_essence">Esencja</string>
+    <string name="setting_essence_desc">Wolna gra startuje z włączonym autopilotem. Robi on oczywiste ruchy blisko Twojego ostatniego ruchu. W grze przełączysz go przyciskiem z błyskawicą. Osobne rekordy. Bez planszy Maleńkiej.</string>
+    <string name="stats_essence_section">Esencja</string>
+    <string name="action_autopilot_on">Włącz autopilota</string>
+    <string name="action_autopilot_off">Wyłącz autopilota</string>
+    <string name="how_to_essence_title">Esencja</string>
+    <string name="how_to_essence">Esencja to wolna gra z autopilotem. Autopilot jest domyślnie wyłączony. Włączysz go w menu, pod listą plansz, albo w trakcie gry przyciskiem z błyskawicą. Tym samym przyciskiem wyłączysz go w każdej chwili, a gra zapamięta Twój wybór. Autopilot robi za Ciebie ruchy, które wynikają z jednej liczby. Działa tylko do trzech kroków od Twojego ostatniego ruchu, a przed pierwszym ruchem od pola startowego. Krok prowadzi na sąsiednie pole. Ściana go blokuje, a przeskok liczy się jako jeden krok. Gdy liczba ma wokół tyle zakrytych pól, ile min jej brakuje, autopilot stawia na nich flagi. Gdy liczba ma już wszystkie swoje miny, odkrywa resztę pól wokół niej. Jego ruchy mogą otworzyć kolejne, ale tylko w tym samym zasięgu. Pola, które zmienił, przez chwilę świecą. Tobie zostają ruchy dalej od Ciebie i te, które wymagają dwóch liczb albo licznika min. Autopilot bierze pod uwagę Twoją flagę tylko wtedy, gdy dowodzą jej odkryte liczby lub licznik min. Błędna flaga nigdy nie prowadzi go na minę. Gra, w której autopilot choć raz był włączony, trafia do osobnych rekordów i statystyk Esencji. Jeśli autopilot wygra przed Twoim pierwszym ruchem, gra liczy się jako rozegrana i wygrana, ale nie ma czasu.</string>
+</resources>

@@ -55,10 +55,10 @@ import kotlin.math.sqrt
 import android.graphics.Canvas as NativeCanvas
 
 /**
- * "How to play": the goal of the game, then a legend of the cell types and the rules of the two-player
- * modes. Each legend entry shows a small flat patch of cells drawn in the current theme's ball colours,
- * with the same marks the ball shows ([CellDecals]), next to a title and a short explanation. Back
- * returns to the menu.
+ * "How to play": the goal of the game, then a legend of the cell types and the rules of the "Esencja"
+ * mode, the hard boards, the two-player modes, the frozen puzzles and the zombie pursuit. Each legend entry shows a
+ * small flat patch of cells drawn in the current theme's ball colours, with the same marks the ball
+ * shows ([CellDecals]), next to a title and a short explanation. Back returns to the menu.
  */
 @Composable
 fun HowToPlayScreen(vm: GameViewModel) {
@@ -93,9 +93,17 @@ fun HowToPlayScreen(vm: GameViewModel) {
                         LegendItem(entry, painter)
                     }
                     Spacer(Modifier.height(10.dp))
+                    TextPanel(R.string.how_to_essence_title, R.string.how_to_essence)
+                    Spacer(Modifier.height(10.dp))
+                    TextPanel(R.string.how_to_hard_title, R.string.how_to_hard)
+                    Spacer(Modifier.height(10.dp))
                     TextPanel(R.string.how_to_match_title, R.string.how_to_match)
                     Spacer(Modifier.height(10.dp))
                     TextPanel(R.string.how_to_war_title, R.string.how_to_war)
+                    Spacer(Modifier.height(10.dp))
+                    TextPanel(R.string.how_to_frozen_title, R.string.how_to_frozen)
+                    Spacer(Modifier.height(10.dp))
+                    TextPanel(R.string.how_to_zombie_title, R.string.how_to_zombie)
                     Spacer(Modifier.height(16.dp))
                 }
             }
@@ -166,7 +174,7 @@ private fun HowToTopBar(onBack: () -> Unit) {
 
 /**
  * Panel with a heading and a text and no drawing: the goal of the game and the no-guessing promise
- * above the legend, and the rules of the two-player modes below it.
+ * above the legend, and the rules of the other modes below it.
  */
 @Composable
 private fun TextPanel(@StringRes titleRes: Int, @StringRes textRes: Int) {

@@ -15,6 +15,7 @@ import com.example.spheresweeper.logic.LineCells
 import com.example.spheresweeper.logic.MatchEngine
 import com.example.spheresweeper.logic.MinesweeperBoard
 import com.example.spheresweeper.logic.SphereGeometry
+import com.example.spheresweeper.logic.ZombieTrail
 import com.example.spheresweeper.math.MathUtils
 import com.example.spheresweeper.math.Quaternion
 import com.example.spheresweeper.ui.theme.SpherePalette
@@ -141,6 +142,9 @@ class SphereRenderer(
     /** Match of the current frame, or null; see [fillOwned]. */
     private var frameMatch: MatchEngine? = null
 
+    /** Horde of the zombie pursuit of the current frame, or null; see [cellOwner]. */
+    private var frameZombie: ZombieTrail? = null
+
     /** Fill colour of each visible land cell in the current frame; the dot and the soft outline use it. */
     private val fillColor = IntArray(cellCount)
 
@@ -220,6 +224,18 @@ class SphereRenderer(
     private val coastWidth: Float
     private val shaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val confettiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+    /** Fill and outline of the arrow that points to the horde behind the ball; see [drawHordeArrow]. */
+    private val hordeArrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = MathUtils.argb(0.95f, HORDE_R, HORDE_G, HORDE_B)
+    }
+    private val hordeArrowEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        color = palette.border
+    }
+    private val hordeArrowPath = Path()
 
     // Unit-radius shaders, positioned and scaled through the canvas matrix.
     private val haloShader = RadialGradient(
@@ -407,6 +423,11 @@ class SphereRenderer(
      * [match] is the match played on [board], or null; the cells a player owns are filled in the player's
      * colour ([SpherePalette.playerCells]). A solved board of a match is no single-player win: it gets no
      * win halo. Once the match is over, its mines nobody found show as unowned mines.
+     * [autopilotMarks] are the cells the autopilot of the "Esencja" mode just changed: each glows for a
+     * moment in the hint colour, over its fill and under the decals; null for none.
+     * [zombie] is the horde of a zombie pursuit on [board], or null: the revealed cells it has eaten are
+     * tinted in the horde colour ([cellOwner]), and an arrow at the rim points to its head while that is
+     * on the far side of the ball.
      */
     fun draw(
         scope: DrawScope,
@@ -421,8 +442,11 @@ class SphereRenderer(
         layout: BoardLayout? = null,
         highlightCell: Int = -1,
         match: MatchEngine? = null,
+        autopilotMarks: AutopilotMarks? = null,
+        zombie: ZombieTrail? = null,
     ) {
         frameMatch = match
+        frameZombie = zombie
         val width = scope.size.width
         val height = scope.size.height
         if (width <= 0f || height <= 0f) return
@@ -464,6 +488,7 @@ class SphereRenderer(
             drawCell(canvas, cell, board, status, layout, fill = true, drawDecals = false)
             // The highlight of an empty revealed cell follows its outline, in drawEmptyCellOutlines.
             if (scopeMarked[cell] && !isEmptyRevealed(cell, board, layout)) drawScopeMark(canvas, cell)
+            if (autopilotMarks != null) drawAutopilotMark(canvas, cell, autopilotMarks, nowNanos)
         }
         if (board != null) drawEmptyCellOutlines(canvas, visible, board, layout)
         if (layout != null) drawOceanWaves(canvas, visible, layout)
@@ -487,6 +512,7 @@ class SphereRenderer(
         if (effect == SphereEffect.HINT && effectTime < HINT_SECONDS) {
             drawHintPulse(canvas, effectCell, effectTime)
         }
+        if (zombie != null) drawHordeArrow(canvas, zombie.headCell, cx, cy, radius)
     }
 
     // ------------------------------------------------------------------ projection
@@ -820,12 +846,10 @@ class SphereRenderer(
             val c = palette.lostMineCell
             if (fill) fillLit(canvas, cell, projR, c.r, c.g, c.b, light, spec, 0.25f)
             if (drawDecals) drawMineDecal(canvas, cell, decalAlpha, palette.mine)
-        } else if (revealed) {
-            val owner = frameMatch?.owner(cell) ?: MatchEngine.NO_OWNER
-            if (fill && owner >= 0) {
-                // An empty revealed cell gets its outline in drawEmptyCellOutlines.
-                fillOwned(canvas, cell, projR, owner, light, spec, border = !isEmptyRevealed(cell, board, layout))
-            } else if (fill) {
+        } else if (revealed && board.isSilent(cell)) {
+            // A silent cell of a frozen puzzle: safe, but its number never shows. A dash tells it from a
+            // revealed 0, and no far ring, line arrow or padlock gives its kind away.
+            if (fill) {
                 val shade = lighting.revealedFlat + lighting.revealedLit * light
                 val sheen = spec * lighting.revealedSheen
                 val lift = lighting.revealedLift
@@ -834,6 +858,26 @@ class SphereRenderer(
                     revealedR[cell] * shade + lift.r + sheen,
                     revealedG[cell] * shade + lift.g + sheen,
                     revealedB[cell] * shade + lift.b + sheen,
+                    border = true,
+                )
+            }
+            if (drawDecals) drawSilentDecal(canvas, cell, decalAlpha)
+        } else if (revealed) {
+            val owner = cellOwner(cell)
+            if (fill && owner >= 0) {
+                // An empty revealed cell gets its outline in drawEmptyCellOutlines.
+                fillOwned(canvas, cell, projR, owner, light, spec, border = !isEmptyRevealed(cell, board, layout))
+            } else if (fill) {
+                val shade = lighting.revealedFlat + lighting.revealedLit * light
+                val sheen = spec * lighting.revealedSheen
+                val lift = lighting.revealedLift
+                // A cell the horde has eaten keeps the revealed look, mixed part of the way to the horde colour.
+                val tint = if (owner == HORDE_OWNER) HORDE_TINT_SHARE else 0f
+                fillCell(
+                    canvas, cell, projR,
+                    MathUtils.lerp(revealedR[cell], HORDE_R, tint) * shade + lift.r + sheen,
+                    MathUtils.lerp(revealedG[cell], HORDE_G, tint) * shade + lift.g + sheen,
+                    MathUtils.lerp(revealedB[cell], HORDE_B, tint) * shade + lift.b + sheen,
                     // An empty revealed cell gets its outline in drawEmptyCellOutlines.
                     border = !isEmptyRevealed(cell, board, layout),
                 )
@@ -963,6 +1007,17 @@ class SphereRenderer(
     }
 
     /**
+     * Who colours the revealed [cell]: a player of the match (0 or 1, filled by [fillOwned]),
+     * [HORDE_OWNER] for a cell the horde of a zombie pursuit has eaten (tinted in the horde colour), or
+     * [MatchEngine.NO_OWNER] for a plain revealed cell.
+     */
+    private fun cellOwner(cell: Int): Int {
+        val m = frameMatch
+        if (m != null) return m.owner(cell)
+        return if (frameZombie?.isEaten(cell) == true) HORDE_OWNER else MatchEngine.NO_OWNER
+    }
+
+    /**
      * Cell of player [owner] in a territory match: the player's colour shaded like a revealed cell under
      * [light], with the shade at least [SpherePalette.playerCellMinShade], plus the revealed sheen.
      */
@@ -998,10 +1053,11 @@ class SphereRenderer(
 
     /**
      * True for a revealed land cell that shows nothing: no number, no padlock and no mine, and not a far,
-     * line or portal cell. It gets the soft outline of [drawEmptyCellOutlines] instead of the border.
+     * line, portal or silent cell. It gets the soft outline of [drawEmptyCellOutlines] instead of the border.
      */
     private fun isEmptyRevealed(cell: Int, board: MinesweeperBoard?, layout: BoardLayout?): Boolean {
         if (board == null || !board.isRevealed(cell)) return false
+        if (board.isSilent(cell)) return false
         if (layout != null &&
             (!layout.isPresent(cell) || layout.isFar(cell) || layout.isLine(cell) || layout.isPortal(cell))
         ) {
@@ -1139,6 +1195,19 @@ class SphereRenderer(
         canvas.restore()
     }
 
+    /**
+     * Glow on [cell], whose outline [path] holds, after a move of the autopilot: a translucent fill in the
+     * hint colour with the strength [AutopilotMarks.alpha] gives, fading towards the horizon like the decals.
+     */
+    private fun drawAutopilotMark(canvas: Canvas, cell: Int, marks: AutopilotMarks, nowNanos: Long) {
+        val strength = marks.alpha(cell, nowNanos)
+        if (strength <= 0f) return
+        val alpha = strength * MathUtils.smoothstep(DECAL_FADE_START, DECAL_FADE_END, facing[cell])
+        if (alpha < MIN_DECAL_ALPHA) return
+        fillPaint.color = MathUtils.withAlpha(palette.hint, alpha)
+        canvas.drawPath(path, fillPaint)
+    }
+
     // ------------------------------------------------------------------ decals
 
     /**
@@ -1206,6 +1275,13 @@ class SphereRenderer(
         onDecal(canvas) { decals.drawPortalAroundLock(canvas, pair, alpha) }
     }
 
+    /** Dash of a silent revealed cell, in a shade of the fill drawn for it this frame. */
+    private fun drawSilentDecal(canvas: Canvas, cell: Int, alpha: Float) {
+        if (alpha < MIN_DECAL_ALPHA || !setupAlignedDecal(cell)) return
+        val fill = fillColor[cell]
+        onDecal(canvas) { decals.drawSilentDash(canvas, fill, alpha) }
+    }
+
     /** Dot of a covered cell without other marks, in a shade of the fill drawn for it this frame. */
     private fun drawCoveredDot(canvas: Canvas, cell: Int, alpha: Float) {
         if (alpha < MIN_DECAL_ALPHA || !setupDecal(cell)) return
@@ -1235,6 +1311,8 @@ class SphereRenderer(
     private fun drawLineRows(canvas: Canvas, layout: BoardLayout, board: MinesweeperBoard) {
         for (cell in 0 until cellCount) {
             if (!layout.isLine(cell) || !board.isRevealed(cell)) continue
+            // A silent line cell shows neither its number nor its row.
+            if (board.isSilent(cell)) continue
             if (LineCells.showsEmptyRow(layout, board, cell)) continue
             val row = layout.linePath(cell)
             if (row.isEmpty()) continue
@@ -1434,6 +1512,40 @@ class SphereRenderer(
         }
     }
 
+    /**
+     * A triangle just outside the rim of the ball, pointing from the centre towards the head of the horde
+     * ([cell]) while that cell faces away from the viewer, so the player sees which way to turn the ball.
+     * Nothing is drawn while the head is in view or before the horde has eaten a cell.
+     */
+    private fun drawHordeArrow(canvas: Canvas, cell: Int, cx: Float, cy: Float, radius: Float) {
+        if (cell < 0 || cell >= cellCount || facing[cell] > HORDE_ARROW_MAX_FACING) return
+        val o = cell * 3
+        // Screen direction of the cell centre; y grows downwards on screen.
+        var dx = rotated[o]
+        var dy = -rotated[o + 1]
+        val len = sqrt(dx * dx + dy * dy)
+        if (len < 1e-4f) {
+            // Straight behind the ball every direction is as short; point down.
+            dx = 0f
+            dy = 1f
+        } else {
+            dx /= len
+            dy /= len
+        }
+        val size = radius * HORDE_ARROW_SIZE
+        val tip = radius + size * 1.5f
+        val base = radius + size * 0.3f
+        val halfWidth = size * 0.7f
+        hordeArrowPath.reset()
+        hordeArrowPath.moveTo(cx + dx * tip, cy + dy * tip)
+        hordeArrowPath.lineTo(cx + dx * base - dy * halfWidth, cy + dy * base + dx * halfWidth)
+        hordeArrowPath.lineTo(cx + dx * base + dy * halfWidth, cy + dy * base - dx * halfWidth)
+        hordeArrowPath.close()
+        canvas.drawPath(hordeArrowPath, hordeArrowPaint)
+        hordeArrowEdgePaint.strokeWidth = max(1.5f, size * 0.12f)
+        canvas.drawPath(hordeArrowPath, hordeArrowEdgePaint)
+    }
+
     private fun drawConfetti(canvas: Canvas, cx: Float, cy: Float, radius: Float, t: Float) {
         val fadeOut = 1f - MathUtils.smoothstep(WIN_SECONDS - 1f, WIN_SECONDS, t)
         if (fadeOut <= 0f) return
@@ -1509,6 +1621,21 @@ class SphereRenderer(
         private const val HINT_SECONDS = 1.4f
 
         private const val CONFETTI_COUNT = 120
+
+        /** [cellOwner] of a cell the horde has eaten; apart from the players and [MatchEngine.NO_OWNER]. */
+        private const val HORDE_OWNER = -2
+
+        // Horde colour: a sickly green, mixed into eaten cells by HORDE_TINT_SHARE so their digits stay readable.
+        private const val HORDE_R = 0.42f
+        private const val HORDE_G = 0.68f
+        private const val HORDE_B = 0.25f
+        private const val HORDE_TINT_SHARE = 0.4f
+
+        /** The arrow to the horde shows while its head faces the viewer less than this (see [facing]). */
+        private const val HORDE_ARROW_MAX_FACING = 0.1f
+
+        /** Length scale of the arrow to the horde, as a share of the ball radius. */
+        private const val HORDE_ARROW_SIZE = 0.06f
         private const val CONFETTI_SEED = 20240611
 
         // Light from the upper left front, and the Blinn half vector with the view direction (0, 0, 1).

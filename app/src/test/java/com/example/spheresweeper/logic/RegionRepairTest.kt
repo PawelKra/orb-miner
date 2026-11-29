@@ -330,7 +330,7 @@ class RegionRepairTest {
             listOf<GameMode>(original),
             GameStats.parse("V,1;G,2000,0,3000,2,0,F,GIANT,78,11,1").history.map { it.mode },
         )
-        val unknown = FreeGameSpec.CURRENT_GENERATOR + 1
+        val unknown = FreeGameSpec.LATEST_GENERATOR + 1
         assertTrue("unknown version kept", GameStats.parse("V,1;G,2000,0,3000,2,0,F,GIANT,78,11,1,$unknown").history.isEmpty())
     }
 

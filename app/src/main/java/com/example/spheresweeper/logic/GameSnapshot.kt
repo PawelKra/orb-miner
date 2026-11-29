@@ -5,8 +5,15 @@ enum class SnapshotAction(val tag: String) {
     /** [MinesweeperBoard.reveal] in a single-player game, [MatchEngine.reveal] in a match. */
     REVEAL("R"),
 
-    /** [MinesweeperBoard.toggleFlag]; single-player games only. */
+    /** [MinesweeperBoard.toggleFlag] by the player; single-player games only. */
     FLAG("F"),
+
+    /**
+     * A flag the autopilot of the "Esencja" mode placed: [MinesweeperBoard.toggleFlag], replayed like
+     * [FLAG]. Kept apart so a restored [Autopilot] knows which cells it has flagged once
+     * ([Autopilot.restoreFlags]); single-player games only.
+     */
+    AUTOPILOT_FLAG("G"),
 
     /** [MinesweeperBoard.chord] in a single-player game, [MatchEngine.chord] in a match. */
     CHORD("C"),
@@ -65,11 +72,14 @@ data class SnapshotMatch(
  * of the app's process.
  *
  * The board itself is not stored: boards are rebuilt from what fixes them, [mode], in the form of
- * [GameStats.modeFields]. A free game and a match keep the seed, rooms, walls and generator version of
- * their [FreeGameSpec] ([freeGameSpec]); a campaign level keeps its id. [fingerprint] ([fingerprint] of the
+ * [GameStats.modeFields]. A free game and a match keep the seed, rooms, walls, generator version and
+ * hardness of their [FreeGameSpec] ([freeGameSpec]), a free game also whether it is an Essence game
+ * ([GameMode.Free.essence]); a frozen puzzle keeps its [FrozenSpec] and a campaign level its id. The moves
+ * of the Essence autopilot are stored like the player's, its flags under their own tag
+ * ([SnapshotAction.AUTOPILOT_FLAG]). [fingerprint] ([fingerprint] of the
  * board) tells whether the rebuilt board is the one played, so a board that a later app version builds
  * differently is never continued. The player's state comes back by replaying [moves] on the rebuilt
- * board, in order ([replayOn]): every reveal, flag, chord, claim and auto claim, which also gives back
+ * board, in order ([replayOn]): every reveal, flag, autopilot flag, chord, claim and auto claim, which also gives back
  * the lives lost and, in a match, the scores, the owners and the turn.
  *
  * [hintsLeft], [playerMoved] and [elapsedMillis] (the time the timer showed) restore what the moves do
@@ -84,8 +94,8 @@ data class SnapshotMatch(
  * - `W,<view>`, a view being `<w>,<x>,<y>,<z>,<zoom>`;
  * - `M` followed by one field per move, the tag of its [SnapshotAction] and the cell, e.g. `M,R12,F40`.
  *
- * [parse] reads only this version and gives null for anything else, so a snapshot of another version
- * or a damaged one is dropped, never guessed at.
+ * [parse] reads this version and, where it is safe, version 1 ([OLD_VERSION]); it gives null for
+ * anything else, so a snapshot of another version or a damaged one is dropped, never guessed at.
  */
 data class GameSnapshot(
     val mode: GameMode,
@@ -98,7 +108,7 @@ data class GameSnapshot(
     val view: SnapshotView,
 ) {
     init {
-        require(match == null || mode is GameMode.Free) { "a match is played on a free-game board" }
+        require(match == null || (mode is GameMode.Free && !mode.essence)) { "a match is played on a free-game board" }
         require(hintsLeft >= 0) { "negative hints left $hintsLeft" }
         require(elapsedMillis >= 0L) { "negative elapsed time $elapsedMillis" }
     }
@@ -117,6 +127,7 @@ data class GameSnapshot(
             walls = free.walls,
             mineDensity = density,
             generator = free.generator,
+            hardness = free.hardness,
         )
     }
 
@@ -131,7 +142,7 @@ data class GameSnapshot(
             if (move.cell !in 0 until board.cellCount) return false
             val applied = when (move.action) {
                 SnapshotAction.REVEAL -> board.reveal(move.cell) != MoveResult.NOTHING
-                SnapshotAction.FLAG -> board.toggleFlag(move.cell)
+                SnapshotAction.FLAG, SnapshotAction.AUTOPILOT_FLAG -> board.toggleFlag(move.cell)
                 SnapshotAction.CHORD -> board.chord(move.cell) != MoveResult.NOTHING
                 SnapshotAction.CLAIM, SnapshotAction.AUTO_CLAIM -> false
             }
@@ -153,7 +164,7 @@ data class GameSnapshot(
                 SnapshotAction.CLAIM -> engine.claim(move.cell)
                 SnapshotAction.CHORD -> engine.chord(move.cell)
                 SnapshotAction.AUTO_CLAIM -> engine.autoClaim(move.cell)
-                SnapshotAction.FLAG -> return false
+                SnapshotAction.FLAG, SnapshotAction.AUTOPILOT_FLAG -> return false
             }
             if (result.kind == MatchMoveKind.IGNORED) return false
         }
@@ -176,8 +187,20 @@ data class GameSnapshot(
     }
 
     companion object {
-        /** Format version [serialize] writes and [parse] reads. */
-        const val VERSION = 1
+        /**
+         * Format version [serialize] writes and [parse] reads. Version 2 added
+         * [SnapshotAction.AUTOPILOT_FLAG] and the silent cells to [fingerprint].
+         */
+        const val VERSION = 2
+
+        /**
+         * Older format version [parse] still reads, the one of games interrupted before [VERSION]. It
+         * differs only where [VERSION] added something, so [parse] keeps such a snapshot when neither
+         * addition can matter: a plain free game, a match or a campaign level, which have no silent cells
+         * (only frozen puzzles have them), and no Essence game, whose autopilot flags version 1 stored
+         * as the player's. Its moves must not use [SnapshotAction.AUTOPILOT_FLAG], unknown to it.
+         */
+        const val OLD_VERSION = 1
 
         /** Most moves [parse] accepts; a game has at most one move per cell and flag, far below it. */
         const val MAX_MOVES = 100_000
@@ -194,18 +217,19 @@ data class GameSnapshot(
         private const val MOVES_TAG = "M"
 
         /** Moves a single-player game can store, and those a match can. */
-        private val SINGLE_ACTIONS = setOf(SnapshotAction.REVEAL, SnapshotAction.FLAG, SnapshotAction.CHORD)
+        private val SINGLE_ACTIONS =
+            setOf(SnapshotAction.REVEAL, SnapshotAction.FLAG, SnapshotAction.AUTOPILOT_FLAG, SnapshotAction.CHORD)
         private val MATCH_ACTIONS =
             setOf(SnapshotAction.REVEAL, SnapshotAction.CLAIM, SnapshotAction.CHORD, SnapshotAction.AUTO_CLAIM)
 
-        /** The [GameMode.Free] that stores [spec]: its size, seed, rooms, walls and generator version. */
+        /** The [GameMode.Free] that stores [spec]: its size, seed, rooms, walls, generator version and hardness. */
         fun modeOf(spec: FreeGameSpec): GameMode.Free =
-            GameMode.Free(spec.size, spec.seed, spec.rooms, spec.walls, spec.generator)
+            GameMode.Free(spec.size, spec.seed, spec.rooms, spec.walls, spec.generator, hardness = spec.hardness)
 
         /**
          * Hash of what a board is built of and what its play never changes: the cells, which of them
-         * are in play, the mines and the lock thresholds. Two boards with different mines almost never
-         * share it. Valid once the mines are placed.
+         * are in play, the mines, the lock thresholds and the silent cells. Two boards with different
+         * mines almost never share it. Valid once the mines are placed.
          */
         fun fingerprint(board: MinesweeperBoard): Int {
             var hash = FNV_OFFSET
@@ -221,6 +245,10 @@ data class GameSnapshot(
                     mix(cell)
                     mix(lock)
                 }
+                if (board.isSilent(cell)) {
+                    mix(cell)
+                    mix(SILENT_MARK)
+                }
             }
             return hash
         }
@@ -229,12 +257,18 @@ data class GameSnapshot(
         private const val FNV_OFFSET = -0x7ee3623b
         private const val FNV_PRIME = 0x01000193
 
+        /** Mixed after a silent cell; no lock threshold is negative, so it never reads as one. */
+        private const val SILENT_MARK = Int.MIN_VALUE
+
         /**
-         * Reads the output of [serialize]. Never throws. Null for null or blank text, another version,
-         * and any damage: a missing, repeated or unknown entry, a wrong field count, a field that is not
-         * a number or out of range, an unknown board size, level id, match mode or move tag, a move that
+         * Reads the output of [serialize], and of version [OLD_VERSION] where that one is safe to
+         * continue. Never throws. Null for null or blank text, another version, a version [OLD_VERSION]
+         * snapshot of a frozen puzzle, an Essence game or with an autopilot flag, and any damage: a
+         * missing, repeated or unknown entry, a wrong field count, a field that is not a number or out of
+         * range, an unknown board size, level id, match mode or move tag, a move that
          * does not belong to the kind of game, more than [MAX_MOVES] moves, a view that is not finite or
-         * has no length, or a match on a campaign level.
+         * has no length, or a match on anything but a plain free-game board (a campaign level, a frozen
+         * puzzle or an Essence game).
          */
         fun parse(text: String?): GameSnapshot? {
             if (text.isNullOrBlank()) return null
@@ -247,7 +281,11 @@ data class GameSnapshot(
 
         private fun read(text: String): GameSnapshot? {
             val entries = text.split(ENTRY_SEPARATOR).map { entry -> entry.split(FIELD_SEPARATOR).map { it.trim() } }
-            if (entries.first() != listOf(VERSION_TAG, VERSION.toString())) return null
+            val old = when (entries.first()) {
+                listOf(VERSION_TAG, VERSION.toString()) -> false
+                listOf(VERSION_TAG, OLD_VERSION.toString()) -> true
+                else -> return null
+            }
             var mode: GameMode? = null
             var matchHead: List<String>? = null
             val playerViews = ArrayList<SnapshotView>()
@@ -296,14 +334,29 @@ data class GameSnapshot(
                 SnapshotMatch(matchMode, perTurn, handoff, playerViews.toList())
             }
             if (match == null && playerViews.isNotEmpty()) return null
-            if (match != null && mode !is GameMode.Free) return null
+            if (match != null && (mode !is GameMode.Free || mode.essence)) return null
             val allowed = if (match != null) MATCH_ACTIONS else SINGLE_ACTIONS
             if (moves.any { it.action !in allowed }) return null
+            if (old && !continuesFromOldVersion(mode, moves)) return null
             val hintsLeft = state[1].toIntOrNull() ?: return null
             val moved = parseFlag(state[2]) ?: return null
             val elapsed = state[3].toLongOrNull() ?: return null
             if (hintsLeft < 0 || elapsed < 0L) return null
             return GameSnapshot(mode, match, fingerprint, moves, hintsLeft, moved, elapsed, view)
+        }
+
+        /**
+         * True when a version [OLD_VERSION] snapshot of [mode] with [moves] reads the same as in
+         * [VERSION]: no silent cells on the board, which only frozen puzzles have, so [fingerprint] is
+         * unchanged, and no autopilot, so every flag is the player's.
+         */
+        private fun continuesFromOldVersion(mode: GameMode, moves: List<SnapshotMove>): Boolean {
+            if (moves.any { it.action == SnapshotAction.AUTOPILOT_FLAG }) return false
+            return when (mode) {
+                is GameMode.Frozen -> false
+                is GameMode.Free -> !mode.essence
+                is GameMode.Level -> true
+            }
         }
 
         private fun parseView(fields: List<String>): SnapshotView? {

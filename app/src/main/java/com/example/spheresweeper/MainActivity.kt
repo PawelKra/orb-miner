@@ -44,8 +44,9 @@ class MainActivity : ComponentActivity() {
                 applySystemBars(theme)
                 onDispose { }
             }
-            // The game timer stands while the app is in the background. A stop for a configuration
-            // change (a rotation) recreates the activity at once, and the view model knows it.
+            // The game timer, and with it the horde of a zombie pursuit, stands while the app is in the
+            // background. A stop for a configuration change (a rotation) recreates the activity at once,
+            // and the view model knows it.
             DisposableEffect(vm) {
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
