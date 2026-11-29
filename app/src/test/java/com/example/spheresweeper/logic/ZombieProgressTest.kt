@@ -3,6 +3,7 @@ package com.example.spheresweeper.logic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ZombieProgressTest {
@@ -79,10 +80,25 @@ class ZombieProgressTest {
     @Test
     fun withoutGamesThePaceIsTheDefault() {
         assertEquals(2.0, ZombiePace.secondsPerCell(GameStats.EMPTY, BoardSize.MEDIUM), 0.0)
-        // m(3) = 0.56; 0.56 / 2.0 units per second.
-        assertEquals(0.28, ZombiePace.unitsPerSecond(3, 2.0), 1e-12)
+        // m(3) = 0.40 * 3^0.46 = 0.6630; m(3) / 2.0 units per second.
+        assertEquals(0.3315, ZombiePace.unitsPerSecond(3, 2.0), 1e-4)
+        assertEquals(ZombiePace.multiplier(3) / 2.0, ZombiePace.unitsPerSecond(3, 2.0), 1e-12)
+    }
+
+    @Test
+    fun theMultiplierGrowsWithTheLevelInShrinkingSteps() {
         assertEquals(0.40, ZombiePace.multiplier(1), 1e-12)
-        assertEquals(1.12, ZombiePace.multiplier(10), 1e-12)
+        assertEquals(0.8387, ZombiePace.multiplier(5), 1e-4)
+        assertEquals(1.1536, ZombiePace.multiplier(10), 1e-4)
+        var step = Double.POSITIVE_INFINITY
+        for (level in ZombieProgress.MIN_LEVEL until ZombieProgress.MAX_LEVEL) {
+            val next = ZombiePace.multiplier(level + 1) - ZombiePace.multiplier(level)
+            assertTrue("step after level $level", next > 0.0 && next < step)
+            step = next
+        }
+        // Levels out of range count as the nearest one.
+        assertEquals(ZombiePace.multiplier(1), ZombiePace.multiplier(0), 0.0)
+        assertEquals(ZombiePace.multiplier(10), ZombiePace.multiplier(11), 0.0)
     }
 
     @Test
@@ -139,7 +155,7 @@ class ZombieProgressTest {
     @Test
     fun thePaceIsClamped() {
         val fast = GameStats.EMPTY.add(won(BoardSize.SMALL, 1_000L))
-        assertEquals(0.5, ZombiePace.secondsPerCell(fast, BoardSize.SMALL), 0.0)
+        assertEquals(0.3, ZombiePace.secondsPerCell(fast, BoardSize.SMALL), 0.0)
         val slow = GameStats.EMPTY.add(won(BoardSize.SMALL, 75_000L * 100))
         assertEquals(6.0, ZombiePace.secondsPerCell(slow, BoardSize.SMALL), 0.0)
     }

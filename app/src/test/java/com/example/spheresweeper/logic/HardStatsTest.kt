@@ -150,7 +150,7 @@ class HardStatsTest {
         val game = FreeGame.draw(geometry, BoardSize.SMALL, walls = true, seeds = StableRandom(31L), hardness = 3)
         val spec = game.spec
         assertEquals(3, spec.hardness)
-        assertEquals(FreeGameSpec.GENERATOR_HARD, spec.generator)
+        assertEquals(FreeGameSpec.CURRENT_HARD_GENERATOR, spec.generator)
         val mode = GameSnapshot.modeOf(spec).copy(essence = true)
         assertEquals(3, mode.hardness)
         val snapshot = GameSnapshot(
@@ -170,6 +170,6 @@ class HardStatsTest {
         assertEquals(snapshot.fingerprint, GameSnapshot.fingerprint(rebuilt.board))
         assertTrue(parsed.replayOn(rebuilt.board))
 
-        assertNull("a hardness the size cannot have", GameSnapshot.parse(snapshot.serialize().replace(",${FreeGameSpec.GENERATOR_HARD},3;", ",3,9;")))
+        assertNull("a hardness the size cannot have", GameSnapshot.parse(snapshot.serialize().replace(",${FreeGameSpec.CURRENT_HARD_GENERATOR},3;", ",${FreeGameSpec.CURRENT_HARD_GENERATOR},9;")))
     }
 }

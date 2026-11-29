@@ -19,9 +19,9 @@ import kotlin.random.Random
  * rooms both versions place the same mines.
  *
  * [hardness] 0 is a plain board; 1..[BoardSize.HARD_LEVELS] is a hard board of that level, whose mines
- * are then moved by the search of [NoGuessGenerator.generate] towards [BoardSize.hardReasoning]
- * reasoning steps. A hard board always has the version [GENERATOR_HARD] (mines placed as with
- * [GENERATOR_REGION_REPAIRS], then the search) and only a hard board has it, so a stored version tells
+ * are then moved by the search of [NoGuessGenerator.generate]. A hard board always has a hard version
+ * ([isHardGenerator]: [GENERATOR_HARD] or [GENERATOR_HARD_V4], mines placed as with
+ * [GENERATOR_REGION_REPAIRS], then the search) and only a hard board has one, so a stored version tells
  * whether the board is hard and plain boards keep [CURRENT_GENERATOR]. Only sizes with
  * [BoardSize.supportsHard] have hard boards.
  */
@@ -40,13 +40,16 @@ data class FreeGameSpec(
         require(mineDensity > 0.0 && mineDensity < 1.0) { "mine density $mineDensity outside 0..1" }
         require(generator in GENERATOR_ORIGINAL..LATEST_GENERATOR) { "unknown generator version $generator" }
         require(hardness in 0..BoardSize.HARD_LEVELS) { "hardness $hardness outside 0..${BoardSize.HARD_LEVELS}" }
-        require((hardness > 0) == (generator == GENERATOR_HARD)) {
+        require((hardness > 0) == isHardGenerator(generator)) {
             "hardness $hardness does not go with generator version $generator"
         }
         require(hardness == 0 || size.supportsHard) { "$size has no hard boards" }
     }
 
     companion object {
+        /** True for the versions of hard boards: [GENERATOR_HARD] and [GENERATOR_HARD_V4]. */
+        fun isHardGenerator(generator: Int): Boolean = generator == GENERATOR_HARD || generator == GENERATOR_HARD_V4
+
         /** Mines placed as before [generator] existed; repairs move mines anywhere on the board. */
         const val GENERATOR_ORIGINAL = 1
 
@@ -54,16 +57,29 @@ data class FreeGameSpec(
         const val GENERATOR_REGION_REPAIRS = 2
 
         /**
-         * Mines placed as with [GENERATOR_REGION_REPAIRS] and then moved towards a reasoning target; the
-         * version of every hard board ([hardness] above 0) and of no other.
+         * Mines placed as with [GENERATOR_REGION_REPAIRS] and then moved towards a reasoning target
+         * ([BoardSize.hardReasoning]); the version of the hard boards drawn before
+         * [GENERATOR_HARD_V4], which their stored specs still rebuild.
          */
         const val GENERATOR_HARD = 3
 
-        /** Version [FreeGame.draw] gives new plain games; hard ones get [GENERATOR_HARD]. */
+        /**
+         * Mines placed as with [GENERATOR_REGION_REPAIRS] and then moved by the search of
+         * [NoGuessGenerator.generate] with `capOpening`: towards [BoardSize.hardReasoningFor] reasoning
+         * steps per safe cell, fewer with rooms ([BoardSize.hardRoomShare]), with an opening never larger than that
+         * of the plain board, and on the hardest level towards [BoardSize.hardDeep] deep steps, cleared
+         * by [DeepSolver]. The version [FreeGame.draw] gives new hard games.
+         */
+        const val GENERATOR_HARD_V4 = 4
+
+        /** Version [FreeGame.draw] gives new plain games; hard ones get [CURRENT_HARD_GENERATOR]. */
         const val CURRENT_GENERATOR = GENERATOR_REGION_REPAIRS
 
+        /** Version [FreeGame.draw] gives new hard games. */
+        const val CURRENT_HARD_GENERATOR = GENERATOR_HARD_V4
+
         /** Highest version a spec may have. */
-        const val LATEST_GENERATOR = GENERATOR_HARD
+        const val LATEST_GENERATOR = GENERATOR_HARD_V4
     }
 }
 
@@ -78,6 +94,8 @@ class PreparedFreeGame(
     val board: MinesweeperBoard,
     /** [NoGuessLayout.reasoning] of the mines: reasoning steps the solver needs to clear the board. */
     val reasoning: Int = 0,
+    /** [NoGuessLayout.deep] of the mines: deep steps [DeepSolver] needs to clear the board. */
+    val deep: Int = 0,
 )
 
 /** Builds free games of a [BoardSize] from a seed, and draws new ones with fresh seeds. */
@@ -110,9 +128,12 @@ object FreeGame {
      *
      * The mines are placed with `regionRepairs` when [FreeGameSpec.generator] is
      * [FreeGameSpec.GENERATOR_REGION_REPAIRS] or later. A hard spec ([FreeGameSpec.hardness] above 0)
-     * then gets the search of [NoGuessGenerator.generate] with the target [BoardSize.hardReasoning] (for
-     * a board with rooms when the drawn layout has rooms) and the limit [BoardSize.hardProposals] of
-     * its level.
+     * then gets the search of [NoGuessGenerator.generate] for its level. With
+     * [FreeGameSpec.GENERATOR_HARD] that is the target [BoardSize.hardReasoning] (for a board with rooms
+     * when the drawn layout has rooms) and the limit [BoardSize.hardProposals]. With
+     * [FreeGameSpec.GENERATOR_HARD_V4] it is the search with `capOpening`, the target
+     * [BoardSize.hardReasoningFor] of the layout's safe cells, the deep target [BoardSize.hardDeep] and
+     * the limit [BoardSize.hardProposalsFor], rooms again as drawn.
      *
      * The returned board can already be [GameStatus.WON] when the start reveals every safe cell; [draw]
      * never hands out such a game.
@@ -134,21 +155,33 @@ object FreeGame {
             random, size.lineCells, size.islands, size.portals, spec.rooms, BoardSize.OCEAN_SHARE,
         )
         val mines = minesOnLand(spec.mineDensity, drawn, size.locks)
-        val hard = spec.hardness > 0
-        val generated = NoGuessGenerator.generate(
-            drawn, mines, random, size.locks, forbidEmptyLines = spec.rooms == 0,
-            regionRepairs = spec.generator >= FreeGameSpec.GENERATOR_REGION_REPAIRS,
-            reasoningTarget = if (hard) size.hardReasoning(drawn.hasRooms, spec.hardness) else 0,
-            maxProposals = if (hard) size.hardProposals(spec.hardness) else 0,
-            cancelled = cancelled,
-        )
+        val level = spec.hardness
+        val rooms = drawn.hasRooms
+        val regionRepairs = spec.generator >= FreeGameSpec.GENERATOR_REGION_REPAIRS
+        val generated = when (spec.generator) {
+            FreeGameSpec.GENERATOR_HARD_V4 -> NoGuessGenerator.generate(
+                drawn, mines, random, size.locks, forbidEmptyLines = spec.rooms == 0, regionRepairs = regionRepairs,
+                reasoningTarget = size.hardReasoningFor(rooms, drawn.presentCount - mines, level),
+                maxProposals = size.hardProposalsFor(rooms, level), cancelled = cancelled, capOpening = true,
+                deepTarget = size.hardDeep(rooms, level),
+            )
+            FreeGameSpec.GENERATOR_HARD -> NoGuessGenerator.generate(
+                drawn, mines, random, size.locks, forbidEmptyLines = spec.rooms == 0, regionRepairs = regionRepairs,
+                reasoningTarget = size.hardReasoning(rooms, level), maxProposals = size.hardProposals(level),
+                cancelled = cancelled,
+            )
+            else -> NoGuessGenerator.generate(
+                drawn, mines, random, size.locks, forbidEmptyLines = spec.rooms == 0, regionRepairs = regionRepairs,
+                cancelled = cancelled,
+            )
+        }
         val board = MinesweeperBoard(
             drawn.scopes, mines, lives = size.lives,
             present = drawn.presentMask(), lockThresholds = generated.lockThresholds,
             lockRegions = generated.lockRegions,
         )
         board.startWith(generated.mines, generated.start)
-        return PreparedFreeGame(spec, drawn, generated.start, generated.mines, board, generated.reasoning)
+        return PreparedFreeGame(spec, drawn, generated.start, generated.mines, board, generated.reasoning, generated.deep)
     }
 
     /**
@@ -175,7 +208,7 @@ object FreeGame {
      * succeeded, so [build] gives back the same game.
      *
      * [hardness] above 0 draws a hard game of that level ([FreeGameSpec.hardness], version
-     * [FreeGameSpec.GENERATOR_HARD]); the seeds are taken from [seeds] in the same way.
+     * [FreeGameSpec.CURRENT_HARD_GENERATOR]); the seeds are taken from [seeds] in the same way.
      *
      * [cancelled] is asked before every attempt and passed to [build]. Once it returns true the draw
      * stops with a [CancellationException], without trying further seeds; asking it takes nothing from
@@ -212,7 +245,7 @@ object FreeGame {
     ): PreparedFreeGame {
         require(hardness in 0..BoardSize.HARD_LEVELS) { "hardness $hardness outside 0..${BoardSize.HARD_LEVELS}" }
         require(hardness == 0 || size.supportsHard) { "$size has no hard boards" }
-        val generator = if (hardness > 0) FreeGameSpec.GENERATOR_HARD else FreeGameSpec.CURRENT_GENERATOR
+        val generator = if (hardness > 0) FreeGameSpec.CURRENT_HARD_GENERATOR else FreeGameSpec.CURRENT_GENERATOR
         var failure: RuntimeException? = null
         for (attempt in 0 until 2 * ATTEMPTS) {
             if (cancelled()) throw CancellationException("free game draw cancelled after $attempt attempts")

@@ -23,8 +23,14 @@ class GameStatsTest {
         walls: Boolean = true,
     ) = GameRecord(at, GameMode.Free(size, seed, rooms, walls), won, time, livesLost = 0, hintsUsed = 0)
 
-    private fun level(spec: LevelSpec, won: Boolean, time: Long = 1000L, at: Long = 1L) =
-        GameRecord(at, GameMode.Level(spec.id), won, time, livesLost = 1, hintsUsed = 2)
+    private fun level(
+        spec: LevelSpec,
+        won: Boolean,
+        time: Long = 1000L,
+        at: Long = 1L,
+        lives: Int = 1,
+        hints: Int = 2,
+    ) = GameRecord(at, GameMode.Level(spec.id), won, time, livesLost = lives, hintsUsed = hints)
 
     private fun GameStats.addAll(games: List<GameRecord>): GameStats = games.fold(this) { s, g -> s.add(g) }
 
@@ -73,9 +79,9 @@ class GameStatsTest {
     fun aggregatesPerCampaignBranchWithTheTrunkAsItsOwnRow() {
         val stats = GameStats.EMPTY.addAll(
             listOf(
-                level(trunkFirst, won = true, time = 1500L),
+                level(trunkFirst, won = true, time = 1500L, lives = 0, hints = 0),
                 level(wallsFourth, won = false),
-                level(trunkSixth, won = true, time = 2500L),
+                level(trunkSixth, won = true, time = 2500L, lives = 0, hints = 0),
             ),
         )
         val trunk = stats.totals(Branch.TRUNK)

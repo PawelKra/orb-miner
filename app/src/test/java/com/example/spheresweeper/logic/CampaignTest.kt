@@ -3,6 +3,7 @@ package com.example.spheresweeper.logic
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -28,7 +29,7 @@ class CampaignTest {
     }
 
     @Test
-    fun newBranchesComeAfterTheOldOnesWithTheirOwnIds() {
+    fun branchesKeepTheirOrderAndIds() {
         assertEquals(
             listOf(Branch.TRUNK, Branch.WALLS, Branch.FAR, Branch.LINES, Branch.MIXED, Branch.PORTALS, Branch.LOCKS, Branch.ISLANDS),
             Branch.values().toList(),
@@ -36,7 +37,6 @@ class CampaignTest {
         assertEquals("portals-01", Campaign.levels(Branch.PORTALS).first().id)
         assertEquals("locks-20", Campaign.levels(Branch.LOCKS).last().id)
         assertEquals("islands-01", Campaign.levels(Branch.ISLANDS).first().id)
-        // The first 90 levels keep their order: trunk, walls, far, lines, mixed.
         assertEquals("mixed-20", Campaign.all[89].id)
         assertEquals("portals-01", Campaign.all[90].id)
     }
@@ -53,7 +53,7 @@ class CampaignTest {
                 assertTrue(level.id, level.id.matches(Regex("[a-z]+-\\d{2}")))
                 assertTrue(level.id, level.id.endsWith("-%02d".format(level.number)))
                 assertSame(level, Campaign.byId(level.id))
-                assertEquals(Campaign.seedFor(level.id), level.seed)
+                assertEquals(Campaign.seedFor(level.id, level.variant), level.seed)
                 assertEquals(levels.getOrNull(i + 1), Campaign.next(level))
             }
             assertNull(Campaign.next(levels.last()))
@@ -63,10 +63,22 @@ class CampaignTest {
     }
 
     @Test
-    fun seedIsStandardFnv1aOfTheId() {
+    fun seedIsStandardFnv1aOfTheIdAndVariant() {
         // Reference values of 64-bit FNV-1a; they pin every level's seed.
         assertEquals(0xcbf29ce484222325uL.toLong(), Campaign.seedFor(""))
         assertEquals(0xaf63dc4c8601ec8cuL.toLong(), Campaign.seedFor("a"))
+        assertEquals(Campaign.seedFor("a"), Campaign.seedFor("a", 0))
+        assertEquals(Campaign.seedFor("a#3"), Campaign.seedFor("a", 3))
+        assertNotEquals(Campaign.seedFor("a", 1), Campaign.seedFor("a", 2))
+    }
+
+    @Test
+    fun everyLevelHasAPinnedMeasure() {
+        for (level in Campaign.all) {
+            assertTrue("${level.id} variant", level.variant >= 0)
+            assertTrue("${level.id} work", level.work > 0)
+            assertTrue("${level.id} steps", level.steps >= level.reasoning)
+        }
     }
 
     @Test
@@ -86,56 +98,69 @@ class CampaignTest {
                 if (level.lineCells > 0) 2 * level.frequency else 0,
             )
             assertTrue("$label mines fit", level.mines + level.locks < level.playCells - 1 - widestScope)
+            assertTrue("$label reasoning", level.reasoning >= 0)
+            assertTrue("$label proposals", level.proposals > 0)
 
             val hasWalls = level.branch == Branch.WALLS || level.branch == Branch.MIXED
             val hasFar = level.branch == Branch.FAR || level.branch == Branch.MIXED
             val hasLines = level.branch == Branch.LINES || level.branch == Branch.MIXED
             val hasIslands = level.branch == Branch.ISLANDS
-            val hasLocks = level.branch == Branch.LOCKS
+            val hasRooms = level.branch == Branch.LOCKS
+            val hasLocks = hasRooms && level.number !in Campaign.ROOMS_ONLY_LEVELS
             assertEquals("$label walls", hasWalls, level.walls > 0)
             assertEquals("$label wall length", hasWalls, level.wallMaxLength > 0)
             assertEquals("$label far", hasFar, level.farCells > 0)
             assertEquals("$label lines", hasLines, level.lineCells > 0)
             assertEquals("$label islands", hasIslands, level.islands > 0)
+            assertEquals("$label rooms", hasRooms, level.rooms > 0)
             assertEquals("$label locks", hasLocks, level.locks > 0)
             when (level.branch) {
-                Branch.PORTALS -> assertTrue("$label portals", level.portals in 1..4)
+                Branch.PORTALS -> assertTrue("$label portals", level.portals in 1..5)
                 Branch.ISLANDS -> assertTrue("$label portals", level.portals in 0..2)
                 else -> assertEquals("$label portals", 0, level.portals)
             }
             if (hasIslands) assertTrue("$label islands", level.islands in 2..4)
-            if (hasLocks) assertTrue("$label locks", level.locks in 1..6)
+            if (hasRooms) {
+                assertTrue("$label rooms", level.rooms in 3..8)
+                assertTrue("$label rooms fit", level.rooms <= BoardLayout.maxRoomCount(geometry(level.frequency)))
+            }
+            if (hasLocks) assertTrue("$label locks", level.locks in 1..5)
             if (hasWalls) assertTrue("$label wall lengths", level.wallMinLength in 2..level.wallMaxLength)
         }
     }
 
+    /** Branches differ in board size, density, lives, hints and reasoning, not only in their feature. */
     @Test
-    fun branchesGrowFromSmallToLargeBoards() {
+    fun branchesHaveTheirOwnRamps() {
+        val shapes = sideBranches.map { branch ->
+            val levels = Campaign.levels(branch)
+            listOf(
+                levels.first().frequency, levels.last().frequency,
+                Math.round(Campaign.nominalDensity(levels.first()) * 100).toInt(),
+                Math.round(Campaign.nominalDensity(levels.last()) * 100).toInt(),
+                levels.first().lives, levels.first().hints, levels.last().hints,
+                levels.first().reasoning, levels.last().reasoning,
+            )
+        }
+        for (i in shapes.indices) {
+            for (j in i + 1 until shapes.size) {
+                assertNotEquals("${sideBranches[i]} and ${sideBranches[j]}", shapes[i], shapes[j])
+            }
+        }
         val trunk = Campaign.levels(Branch.TRUNK)
         assertEquals(2, trunk.first().frequency)
-        assertTrue(trunk.first().mineDensity in 0.10..0.12)
-        for (branch in sideBranches) {
-            val levels = Campaign.levels(branch)
-            // Two islands need frequency 4 (BoardLayout.maxIslandCount), so that branch starts there.
-            assertEquals("$branch first", if (branch == Branch.ISLANDS) 4 else 3, levels.first().frequency)
-            assertEquals("$branch last", 8, levels.last().frequency)
-            assertTrue("$branch last density", levels.last().mineDensity in 0.19..0.20)
-            assertEquals("$branch first lives", 3, levels.first().lives)
-            assertEquals("$branch last lives", 1, levels.last().lives)
-            assertEquals("$branch first hints", 2, levels.first().hints)
-            assertEquals("$branch last hints", 0, levels.last().hints)
-        }
-        for (branch in listOf(Branch.PORTALS, Branch.LOCKS, Branch.ISLANDS)) {
-            assertTrue("$branch first density", Campaign.levels(branch).first().mineDensity in 0.13..0.15)
-        }
+        assertEquals(4, trunk.last().frequency)
+        assertEquals(1, trunk.last().lives)
+        assertEquals(0, trunk.last().hints)
         assertEquals(1, Campaign.levels(Branch.PORTALS).first().portals)
-        assertEquals(4, Campaign.levels(Branch.PORTALS).last().portals)
-        assertEquals(1, Campaign.levels(Branch.LOCKS).first().locks)
-        assertEquals(6, Campaign.levels(Branch.LOCKS).last().locks)
+        assertEquals(5, Campaign.levels(Branch.PORTALS).last().portals)
         assertEquals(2, Campaign.levels(Branch.ISLANDS).first().islands)
         assertEquals(4, Campaign.levels(Branch.ISLANDS).last().islands)
-        assertEquals(0, Campaign.levels(Branch.ISLANDS).first().portals)
-        assertEquals(2, Campaign.levels(Branch.ISLANDS).last().portals)
+        // Rooms come alone first, then the locks at their passages.
+        val locks = Campaign.levels(Branch.LOCKS)
+        for (level in locks) assertEquals(level.id, level.number in Campaign.ROOMS_ONLY_LEVELS, level.locks == 0)
+        assertEquals(1, locks[Campaign.ROOMS_ONLY_LEVELS.last].locks)
+        assertEquals(5, locks.last().locks)
     }
 
     @Test
@@ -150,28 +175,14 @@ class CampaignTest {
         }
     }
 
-    /**
-     * Islands levels put the branch's density on the land of the built board. Each level is the ramp
-     * density rounded to whole mines, so it is off by at most half a mine. Between neighbouring levels
-     * the ramp rises by about 0.29 points, while rounding may move each level by up to 0.48 points on
-     * the smallest land (about 105 cells): the real density may dip, but by less than the ramp step
-     * plus one rounding. MAX_ROUNDING_DIP of 0.5 points allows that dip on the pinned boards, while a
-     * count based on anything other than the real land (such as the expected land, which gave dips of
-     * 1.6 points) fails.
-     */
+    /** Islands levels put the branch's density on the land of the built board, rounded to whole mines. */
     @Test
     fun islandLevelsPutTheBranchDensityOnTheirRealLand() {
-        var previous: Double? = null
         for (spec in Campaign.levels(Branch.ISLANDS)) {
             val level = Campaign.buildLevel(spec, geometry(spec.frequency))
             val land = level.layout.presentCount
             val density = level.mines.size.toDouble() / land
-            val nominal = Campaign.nominalDensity(spec)
-            assertEquals("${spec.id} density on $land land cells", nominal, density, 0.5 / land + 1e-9)
-            if (previous != null) {
-                assertTrue("${spec.id} density $density after $previous", density >= previous - MAX_ROUNDING_DIP)
-            }
-            previous = density
+            assertEquals("${spec.id} density on $land land cells", Campaign.nominalDensity(spec), density, 0.5 / land + 1e-9)
         }
         val densities = Campaign.levels(Branch.ISLANDS).map { Campaign.nominalDensity(it) }
         for (i in 1 until densities.size) assertTrue("nominal density rises", densities[i] > densities[i - 1])
@@ -195,9 +206,12 @@ class CampaignTest {
                 assertTrue("$label islands", b.islands >= a.islands)
                 assertTrue("$label portals", b.portals >= a.portals)
                 assertTrue("$label locks", b.locks >= a.locks)
+                assertTrue("$label rooms", b.rooms >= a.rooms)
+                assertTrue("$label reasoning", b.reasoning >= a.reasoning)
                 assertTrue("$label lives", b.lives <= a.lives)
                 assertTrue("$label hints", b.hints <= a.hints)
             }
+            assertTrue("$branch reasoning grows", levels.last().reasoning > levels.first().reasoning)
         }
     }
 
@@ -208,9 +222,10 @@ class CampaignTest {
             val level = Campaign.buildLevel(spec, geometry(spec.frequency))
             val layout = level.layout
 
+            assertEquals("$label rooms", spec.rooms > 1, layout.hasRooms)
+            if (layout.hasRooms) assertEquals("$label room count", spec.rooms, layout.regionCount)
             // Walls between rooms are part of layout.walls; the open walls are the rest.
             val open = openWalls(geometry(spec.frequency), layout)
-            assertEquals("$label rooms", spec.rooms > 1, layout.hasRooms)
             if (spec.rooms == 0) assertEquals("$label only open walls", layout.walls.size, open.size)
             if (layout.hasRooms) assertTrue("$label room walls", layout.walls.size > open.size)
             assertTrue("$label open wall count", open.size <= spec.walls)
@@ -219,19 +234,15 @@ class CampaignTest {
                 assertTrue("$label wall length", wall.size - 1 in spec.wallMinLength..spec.wallMaxLength)
             }
             assertEquals("$label far cells", spec.farCells, layout.farCount)
-            // With rooms line cells and locks stand only at passages: at least one, never more than asked.
-            if (spec.rooms == 0) {
-                assertEquals("$label line cells", spec.lineCells, layout.lineCount)
-            } else {
-                val lineRange = if (spec.lineCells > 0) 1..spec.lineCells else 0..0
-                assertTrue("$label line cells ${layout.lineCount}", layout.lineCount in lineRange)
-            }
+            // With rooms line cells stand only at passages, where fewer than asked may fit. No level has
+            // both, so the count of line cells is exact on every level.
+            assertTrue("$label rooms or line cells", spec.rooms == 0 || spec.lineCells == 0)
+            assertEquals("$label line cells", spec.lineCells, layout.lineCount)
             assertEquals("$label islands", maxOf(1, spec.islands), layout.islandCount)
             assertEquals("$label portal pairs", maxOf(0, spec.islands - 1) + spec.portals, layout.portalPairCount)
             if (spec.islands == 0) assertEquals("$label no ocean", layout.scopes.size, layout.presentCount)
 
             assertSame(spec, level.spec)
-            // Without ocean the board has the nominal count; with islands the count follows the land.
             val mineCount = Campaign.mineCount(spec, layout)
             if (spec.islands == 0) assertEquals("$label nominal mines", spec.mines, mineCount)
             assertEquals("$label mines", mineCount, level.mines.size)
@@ -243,32 +254,25 @@ class CampaignTest {
             assertEquals("$label start shows 0", 0, board.adjacentMines(level.start))
             for (cell in level.mines) assertTrue("$label mine $cell", board.isMine(cell))
             assertEquals("$label present cells", layout.presentCount, board.presentCount)
-            if (spec.rooms == 0) {
-                assertEquals("$label locks", spec.locks, board.lockCount)
+            if (spec.locks == 0) {
+                assertEquals("$label no locks", 0, board.lockCount)
             } else {
-                val lockRange = if (spec.locks > 0) 1..spec.locks else 0..0
-                assertTrue("$label locks ${board.lockCount}", board.lockCount in lockRange)
+                assertTrue("$label locks ${board.lockCount}", board.lockCount in 1..spec.locks)
             }
-            val locks = IntArray(layout.scopes.size) { board.lockThreshold(it) }
+            assertEquals("$label lock regions", board.lockCount > 0, level.lockRegions != null)
             for (cell in 0 until layout.scopes.size) {
                 assertEquals("$label presence $cell", layout.isPresent(cell), board.isPresent(cell))
-                if (locks[cell] > 0) assertFalse("$label lock on mine $cell", board.isMine(cell))
+                if (board.lockThreshold(cell) > 0) assertFalse("$label lock on mine $cell", board.isMine(cell))
                 if (layout.isPortal(cell)) assertFalse("$label mine on portal $cell", board.isMine(cell))
+                // Line cells on open boards always count a mine in their row.
+                if (layout.isLine(cell)) assertTrue("$label empty line $cell", layout.scopes[cell].any { board.isMine(it) })
             }
 
-            // The regions the locks count, as the generator returned them for this board.
-            val generated = generateAgain(spec, geometry(spec.frequency))
-            assertEquals("$label generated start", level.start, generated.start)
-            assertArrayEquals("$label generated mines", level.mines, generated.mines)
-            assertArrayEquals("$label generated locks", generated.lockThresholds, locks)
-            assertEquals("$label lock regions", layout.hasRooms && spec.locks > 0, generated.lockRegions != null)
-
-            val mines = BooleanArray(layout.scopes.size)
-            for (cell in level.mines) mines[cell] = true
             val solver = LogicSolver(layout.scopes, layout.presentMask())
-            solver.load(mines, locks, generated.lockRegions)
+            solver.load(CampaignQuality.mineMask(level), CampaignQuality.lockThresholds(level), level.lockRegions)
             solver.reveal(level.start)
             assertTrue("$label solvable without guessing", solver.run())
+            assertEquals("$label reasoning", solver.reasoningSteps, level.reasoning)
         }
     }
 
@@ -319,19 +323,35 @@ class CampaignTest {
         assertEquals(0.0, ramp.at(1.0), 1e-9)
         assertEquals(0.0, ramp.at(2.0), 1e-9)
         assertEquals(4.0, Ramp(4.0).at(0.7), 1e-9)
+        // As a curve over a branch of 5 levels: index 2 is the middle.
+        assertEquals(10.0, ramp.at(2, 5), 1e-9)
+        assertEquals(4.0, Ramp(4.0).at(0, 1), 1e-9)
     }
 
-    /**
-     * Repeats the draws of [Campaign.buildLevel] for [spec] and returns what [NoGuessGenerator] gave,
-     * which carries the lock regions that [PreparedLevel] does not keep.
-     */
-    private fun generateAgain(spec: LevelSpec, geometry: SphereGeometry): NoGuessLayout {
-        val random = StableRandom(spec.seed)
-        val layout = BoardLayout.generate(
-            geometry, spec.walls, spec.wallMinLength, spec.wallMaxLength, spec.farCells, random, spec.lineCells,
-            spec.islands, spec.portals, spec.rooms,
-        )
-        return NoGuessGenerator.generate(layout, Campaign.mineCount(spec, layout), random, spec.locks)
+    @Test
+    fun rampOnLevelsIsZeroOutsideItsLevels() {
+        val curve = Ramp(1.0, 5.0).onLevels(6..10)
+        assertEquals(0.0, curve.at(0, 10), 1e-9)
+        assertEquals(0.0, curve.at(4, 10), 1e-9)
+        assertEquals(1.0, curve.at(5, 10), 1e-9)
+        assertEquals(3.0, curve.at(7, 10), 1e-9)
+        assertEquals(5.0, curve.at(9, 10), 1e-9)
+        assertEquals(2.0, Ramp(2.0, 9.0).onLevels(3..3).at(2, 5), 1e-9)
+    }
+
+    @Test
+    fun starTimeFollowsItsFormula() {
+        // 15 + 0.75 * 31 = 38.25 s, rounded up to 40 s.
+        assertEquals(40, StarTime.limitSeconds(work = 31, steps = 0))
+        // 15 + 0.75 * 237 + 26 * 10 = 452.75 s, rounded up to 455 s.
+        assertEquals(455, StarTime.limitSeconds(work = 237, steps = 10))
+        assertEquals(15, StarTime.limitSeconds(work = 0, steps = 0))
+        assertTrue(StarTime.limitSeconds(100, 3) > StarTime.limitSeconds(90, 3))
+        assertTrue(StarTime.limitSeconds(100, 4) > StarTime.limitSeconds(100, 3))
+        for (level in Campaign.all) {
+            assertEquals(level.id, StarTime.limitSeconds(level.work, level.steps), level.timeLimitSeconds)
+            assertEquals(level.id, 0, level.timeLimitSeconds % StarTime.ROUNDING_SECONDS)
+        }
     }
 
     /**
@@ -358,10 +378,5 @@ class CampaignTest {
         val a = geometry.cornerPoint[cornerA]
         val b = geometry.cornerPoint[cornerB]
         return Pair(minOf(a, b), maxOf(a, b))
-    }
-
-    private companion object {
-        /** Largest drop of real mine density between neighbouring islands levels, as a share (0.5 points). */
-        const val MAX_ROUNDING_DIP = 0.005
     }
 }

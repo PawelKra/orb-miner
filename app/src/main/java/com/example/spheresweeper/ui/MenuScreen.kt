@@ -1,8 +1,6 @@
 package com.example.spheresweeper.ui
 
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import android.content.res.Resources
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -11,7 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -28,7 +26,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -46,7 +43,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -57,72 +53,72 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.spheresweeper.R
 import com.example.spheresweeper.logic.BoardSize
 import com.example.spheresweeper.logic.Campaign
 import com.example.spheresweeper.logic.CampaignProgress
-import com.example.spheresweeper.logic.EssenceGame
-import com.example.spheresweeper.logic.MatchEngine
+import com.example.spheresweeper.logic.GameKind
+import com.example.spheresweeper.logic.LastGame
 import com.example.spheresweeper.logic.MatchMode
-import com.example.spheresweeper.logic.SaveBackup
 import com.example.spheresweeper.logic.SphereGeometry
+import com.example.spheresweeper.logic.SummaryPart
+import com.example.spheresweeper.logic.ZombieProgress
 import com.example.spheresweeper.math.Quaternion
-import com.example.spheresweeper.ui.theme.GameTheme
-import com.example.spheresweeper.ui.theme.GameThemes
 import com.example.spheresweeper.ui.theme.LocalGameTheme
 import com.example.spheresweeper.ui.theme.UiPalette
 import com.example.spheresweeper.ui.theme.numberTextStyle
 import com.example.spheresweeper.ui.theme.themeColors
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+/** Horde colour of the zombie tile, the green of the horde on the zombie screens (ZombieUi). */
+private val ZombieTileGreen = Color(0xFF6BAD40)
+
+/** Content width from which the home tiles form two columns. */
+private val TWO_TILE_COLUMNS_MIN_WIDTH = 520.dp
+
+/** Content width from which the home tiles form three columns. */
+private val THREE_TILE_COLUMNS_MIN_WIDTH = 840.dp
+
+/** Tile columns of the home screen for a content [width]. */
+private fun tileColumns(width: Dp): Int = when {
+    width >= THREE_TILE_COLUMNS_MIN_WIDTH -> 3
+    width >= TWO_TILE_COLUMNS_MIN_WIDTH -> 2
+    else -> 1
+}
+
+/**
+ * Home screen: the title with the spinning ball, a "play again" card for the last game started
+ * ([GameViewModel.lastGame], hidden before the first game), one tile per mode (campaign, random game,
+ * frozen puzzle, zombie pursuit, match) that opens that mode's screen, and a bar of three labelled
+ * buttons at the bottom: statistics, how to play and settings. In portrait the tiles form a grid that
+ * adapts to the width; in landscape the title, the "play again" card and the bar are on the left and the
+ * tiles on the right. With a large font on a narrow screen the bar's buttons go one per row at the end of
+ * the scrolling content, where their labels fit.
+ */
 @Composable
 fun MenuScreen(vm: GameViewModel) {
     val orbGeometry = remember { vm.geometryFor(BoardSize.SMALL) }
-    val context = LocalContext.current
-
-    // The file pickers of the results backup. They are registered here, above the split into the
-    // landscape and portrait layouts, so a launcher keeps its saved key when the phone rotates while a
-    // picker is open, and the picked file still reaches it. The file work runs in the view model.
-    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-        if (uri != null) vm.exportResults(uri)
-    }
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) vm.importResultsFrom(uri)
-    }
-    val onExport: () -> Unit = {
-        val date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-        exportLauncher.launch(context.getString(R.string.backup_file_name, date))
-    }
-    val onImport: () -> Unit = { importLauncher.launch(arrayOf("text/plain", "*/*")) }
-    val backupResult = vm.backupResult
-    LaunchedEffect(backupResult) {
-        if (backupResult != null) {
-            Toast.makeText(context, backupMessageRes(backupResult), Toast.LENGTH_SHORT).show()
-            vm.clearBackupResult()
-        }
-    }
+    val largeFont = LocalDensity.current.fontScale >= STACKED_BAR_FONT_SCALE
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val landscape = maxWidth > maxHeight
         ThemeBackground()
 
         if (landscape) {
+            // With a large font on a narrow column the bar's labels would not fit side by side, so its
+            // buttons go one per row at the end of the scrolling column instead.
+            val stackedBar = largeFont && (maxWidth - 72.dp) / 2 < STACKED_BAR_MAX_WIDTH
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -133,75 +129,105 @@ fun MenuScreen(vm: GameViewModel) {
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxHeight()
-                        .verticalScroll(rememberScrollState())
-                        .padding(vertical = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                        .fillMaxHeight(),
                 ) {
-                    MenuHeader(orbGeometry, orbSize = 140.dp)
-                    Spacer(Modifier.height(20.dp))
-                    SettingsSection(vm, onExport, onImport)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                            .padding(vertical = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        MenuHeader(orbGeometry, orbSize = 112.dp)
+                        PlayAgain(vm)
+                        if (stackedBar) {
+                            Spacer(Modifier.height(20.dp))
+                            HomeBar(vm, stacked = true)
+                        }
+                    }
+                    if (!stackedBar) HomeBar(vm, Modifier.padding(bottom = 12.dp))
                 }
-                Column(
+                BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxHeight()
-                        .verticalScroll(rememberScrollState())
-                        .padding(vertical = 16.dp),
+                        .fillMaxHeight(),
                 ) {
-                    CampaignCard(progress = vm.progress, onClick = { vm.openCampaign() })
-                    Spacer(Modifier.height(10.dp))
-                    HowToCard(onClick = { vm.openHowTo() })
-                    Spacer(Modifier.height(10.dp))
-                    StatsCard(onClick = { vm.openStats() })
-                    Spacer(Modifier.height(20.dp))
-                    BoardList(vm)
-                    Spacer(Modifier.height(20.dp))
-                    FrozenSection(vm)
-                    Spacer(Modifier.height(20.dp))
-                    MatchSection(vm)
-                    Spacer(Modifier.height(20.dp))
-                    ZombieSection(vm)
+                    val columns = tileColumns(maxWidth)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(vertical = 16.dp),
+                    ) {
+                        ModeTiles(vm, columns)
+                    }
                 }
             }
         } else {
+            val contentWidth = minOf(maxWidth - 40.dp, HOME_MAX_WIDTH)
+            val columns = tileColumns(contentWidth)
+            val stackedBar = largeFont && contentWidth < STACKED_BAR_MAX_WIDTH
             Column(
-                modifier = Modifier
+                Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
             ) {
                 Column(
                     modifier = Modifier
-                        .widthIn(max = 560.dp)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    MenuHeader(orbGeometry, orbSize = 180.dp)
-                    Spacer(Modifier.height(20.dp))
-                    CampaignCard(progress = vm.progress, onClick = { vm.openCampaign() })
-                    Spacer(Modifier.height(10.dp))
-                    HowToCard(onClick = { vm.openHowTo() })
-                    Spacer(Modifier.height(10.dp))
-                    StatsCard(onClick = { vm.openStats() })
-                    Spacer(Modifier.height(20.dp))
-                    BoardList(vm)
-                    Spacer(Modifier.height(24.dp))
-                    FrozenSection(vm)
-                    Spacer(Modifier.height(24.dp))
-                    MatchSection(vm)
-                    Spacer(Modifier.height(24.dp))
-                    ZombieSection(vm)
-                    Spacer(Modifier.height(24.dp))
-                    SettingsSection(vm, onExport, onImport)
-                    Spacer(Modifier.height(12.dp))
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = if (columns > 1) HOME_MAX_WIDTH else SINGLE_COLUMN_MAX_WIDTH)
+                            .fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        MenuHeader(orbGeometry, orbSize = 132.dp)
+                        PlayAgain(vm)
+                        Spacer(Modifier.height(20.dp))
+                        ModeTiles(vm, columns)
+                        if (stackedBar) {
+                            Spacer(Modifier.height(20.dp))
+                            HomeBar(vm, stacked = true)
+                        }
+                    }
+                }
+                if (!stackedBar) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        HomeBar(
+                            vm,
+                            Modifier
+                                .widthIn(max = SINGLE_COLUMN_MAX_WIDTH)
+                                .fillMaxWidth(),
+                        )
+                    }
                 }
             }
         }
     }
 }
+
+/** Widest the home screen's content gets on a large portrait screen. */
+private val HOME_MAX_WIDTH = 760.dp
+
+/** Font scale from which the home bar may stack its buttons ([MenuScreen]). */
+private const val STACKED_BAR_FONT_SCALE = 1.5f
+
+/** Bar width below which a large font stacks the home bar's buttons, one per row. */
+private val STACKED_BAR_MAX_WIDTH = 480.dp
+
+/** Widest a single column of menu content gets, as on the other screens. */
+internal val SINGLE_COLUMN_MAX_WIDTH = 560.dp
 
 @Composable
 private fun MenuHeader(geometry: SphereGeometry, orbSize: Dp) {
@@ -264,299 +290,422 @@ private fun MenuOrb(geometry: SphereGeometry, modifier: Modifier = Modifier) {
     }
 }
 
+/** The "play again" card of [GameViewModel.lastGame] with a gap above it; nothing before the first game. */
+@Composable
+private fun PlayAgain(vm: GameViewModel) {
+    val last = vm.lastGame ?: return
+    val summary = lastGameSummary(last, vm.zombieProgress)
+    Spacer(Modifier.height(16.dp))
+    PlayAgainCard(summary = summary, onClick = { vm.playAgain() })
+}
+
 /**
- * Free play: the hardness of the boards as a radio group ([HARD_MENU_LEVELS]), one card per board size
- * and the switches of walls and the "Esencja" mode. The cards show the records of the chosen hardness
- * and mode; sizes the chosen hardness or mode does not offer are left out.
+ * One line that describes [last], such as "Duża · Trudne · ściany": the parts of [LastGame.summary]
+ * joined with a middle dot. A zombie pursuit shows the level [zombie] would play it at now.
  */
 @Composable
-private fun ColumnScope.BoardList(vm: GameViewModel) {
-    SectionTitle(stringResource(R.string.menu_free_play))
-    val sizes = BoardSize.values()
-    val colors = themeColors
-    val hardness = vm.boardHardness
-    ChoiceLabel(stringResource(R.string.hard_boards_label))
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        for (level in HARD_MENU_LEVELS) {
-            ChoiceChip(
-                text = stringResource(hardnessNameRes(level)),
-                selected = level == hardness,
-                onClick = { vm.updateBoardHardness(level) },
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
-    Spacer(Modifier.height(6.dp))
-    Text(
-        text = stringResource(R.string.hard_boards_desc),
-        style = MaterialTheme.typography.bodySmall,
-        color = colors.textSecondary,
-        modifier = Modifier.padding(start = 2.dp),
+private fun lastGameSummary(last: LastGame, zombie: ZombieProgress): String {
+    val resources = LocalContext.current.resources
+    return last.summary(zombie).joinToString(" · ") { summaryPartText(it, resources) }
+}
+
+/** Text of one part of the "play again" description. */
+private fun summaryPartText(part: SummaryPart, resources: Resources): String = when (part) {
+    is SummaryPart.Mode -> resources.getString(
+        when (part.kind) {
+            GameKind.FROZEN -> R.string.frozen_title
+            GameKind.ZOMBIE -> R.string.zombie_section
+            GameKind.MATCH -> R.string.home_match_title
+            GameKind.CAMPAIGN -> R.string.campaign_title
+        },
     )
-    Spacer(Modifier.height(12.dp))
-    // In the "Esencja" mode the cards show its own records, and sizes without the mode are left out;
-    // hard boards likewise leave out the sizes without them.
-    val essence = vm.essence
-    for (index in sizes.indices) {
-        val boardSize = sizes[index]
-        if ((!essence || EssenceGame.supports(boardSize)) && (hardness == 0 || boardSize.supportsHard)) {
-            BoardCard(
-                boardSize = boardSize,
-                accent = boardAccent(index, sizes.size, colors),
-                best = vm.bestTimeMillis(boardSize, essence, hardness),
-                onClick = { vm.startGame(boardSize) },
-            )
-            Spacer(Modifier.height(10.dp))
-        }
-    }
-    SettingRow(
-        title = stringResource(R.string.setting_random_walls),
-        description = stringResource(R.string.setting_random_walls_desc),
-        checked = vm.randomWalls,
-        onCheckedChange = { vm.updateRandomWalls(it) },
+    is SummaryPart.Size -> resources.getString(boardNameRes(part.size))
+    is SummaryPart.Hardness -> resources.getString(hardnessNameRes(part.level))
+    is SummaryPart.Walls -> resources.getString(if (part.on) R.string.summary_walls_on else R.string.summary_walls_off)
+    SummaryPart.Essence -> resources.getString(R.string.setting_essence)
+    is SummaryPart.FrozenTier -> resources.getString(
+        if (part.hard) R.string.frozen_tier_hard else R.string.frozen_tier_normal,
     )
-    Spacer(Modifier.height(10.dp))
-    SettingRow(
-        title = stringResource(R.string.setting_essence),
-        description = stringResource(R.string.setting_essence_desc),
-        checked = essence,
-        onCheckedChange = { vm.updateEssence(it) },
+    is SummaryPart.ZombieLevel -> resources.getString(R.string.summary_zombie_level, part.level)
+    is SummaryPart.MatchKind -> resources.getString(
+        when (part.mode) {
+            MatchMode.TERRITORY -> R.string.match_mode_territory
+            MatchMode.WAR -> R.string.match_mode_war
+        },
+    )
+    is SummaryPart.Moves -> resources.getQuantityString(R.plurals.summary_moves, part.count, part.count)
+    is SummaryPart.CampaignLevel -> resources.getString(
+        R.string.campaign_level_label,
+        resources.getString(branchNameRes(part.branch)),
+        part.number,
+        part.count,
     )
 }
 
 /**
- * Frozen puzzles ("Zastygła kula"): a card with the rules in short, the board size as a radio group,
- * the record of the chosen size and a button that starts a puzzle. The size lives in the view model;
- * the walls follow the free-play switch above. The record comes from the puzzle's own statistics, not
- * from the free-game best times.
+ * Wide card that starts the last game once more: a circular arrow, "play again" and [summary] below it,
+ * on the accent gradient of the primary buttons.
  */
 @Composable
-private fun ColumnScope.FrozenSection(vm: GameViewModel) {
-    SectionTitle(stringResource(R.string.frozen_section))
+private fun PlayAgainCard(summary: String, onClick: () -> Unit) {
     val shape = RoundedCornerShape(18.dp)
     val colors = themeColors
-    val accent = colors.secondary
-    val best = vm.stats.frozenTotals(vm.frozenSize).bestTimeMillis
-    Column(
+    Row(
         modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clip(shape)
+            .background(
+                Brush.horizontalGradient(listOf(colors.primary.copy(alpha = 0.9f), colors.secondary.copy(alpha = 0.9f))),
+            )
+            .border(1.dp, colors.primary.copy(alpha = 0.9f), shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Canvas(Modifier.size(28.dp)) { drawRestartIcon(colors.onAccent) }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.home_play_again),
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.onAccent,
+            )
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onAccent,
+            )
+        }
+    }
+}
+
+/**
+ * The tiles of the modes in [columns] columns; the tiles of a row share its height. Each opens the
+ * mode's screen, the campaign tile the campaign map.
+ */
+@Composable
+private fun ModeTiles(vm: GameViewModel, columns: Int) {
+    val colors = themeColors
+    val zombieSize = vm.zombieSize
+    val zombieLevel = vm.zombieProgress.level(zombieSize)
+    val tiles = listOf<@Composable (Modifier) -> Unit>(
+        { modifier -> CampaignCard(progress = vm.progress, onClick = { vm.openCampaign() }, modifier = modifier) },
+        { modifier ->
+            ModeTile(
+                title = stringResource(R.string.home_free_play),
+                subtitle = stringResource(R.string.home_free_play_subtitle),
+                accent = colors.primary,
+                onClick = { vm.openMenuPage(Screen.FREE_PLAY) },
+                modifier = modifier,
+            ) { HexBadge(colors.primary, Modifier.size(38.dp)) }
+        },
+        { modifier ->
+            ModeTile(
+                title = stringResource(R.string.frozen_title),
+                subtitle = stringResource(R.string.frozen_card_subtitle),
+                accent = colors.secondary,
+                onClick = { vm.openMenuPage(Screen.FROZEN) },
+                modifier = modifier,
+            ) { HexBadge(colors.secondary, Modifier.size(38.dp)) }
+        },
+        { modifier ->
+            ModeTile(
+                title = stringResource(R.string.zombie_title),
+                subtitle = stringResource(
+                    R.string.home_zombie_subtitle,
+                    stringResource(boardNameRes(zombieSize)),
+                    zombieLevel,
+                    ZombieProgress.MAX_LEVEL,
+                ),
+                accent = ZombieTileGreen,
+                onClick = { vm.openMenuPage(Screen.ZOMBIE) },
+                modifier = modifier,
+            ) { HexBadge(ZombieTileGreen, Modifier.size(38.dp)) }
+        },
+        { modifier ->
+            val first = colors.players[0]
+            val second = colors.players[1]
+            ModeTile(
+                title = stringResource(R.string.home_match_title),
+                subtitle = stringResource(R.string.home_match_subtitle),
+                accent = colors.primary,
+                onClick = { vm.openMenuPage(Screen.MATCH) },
+                modifier = modifier,
+            ) { Canvas(Modifier.size(38.dp)) { drawPlayersBadge(first, second) } }
+        },
+    )
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        for (row in tiles.chunked(columns)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                for (tile in row) {
+                    tile(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    )
+                }
+                // A short last row keeps the tile width of the full rows.
+                for (k in row.size until columns) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/**
+ * Home tile of a mode: [badge] in a 38 dp slot, then [title] and [subtitle], on a panel tinted with
+ * [accent]. The whole tile is one button.
+ */
+@Composable
+private fun ModeTile(
+    title: String,
+    subtitle: String,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    badge: @Composable () -> Unit,
+) {
+    val shape = RoundedCornerShape(18.dp)
+    val colors = themeColors
+    Row(
+        modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .background(colors.panel.copy(alpha = CARD_PANEL_ALPHA))
             .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.16f), accent.copy(alpha = 0f))))
             .border(1.dp, accent.copy(alpha = 0.45f), shape)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            HexBadge(accent, Modifier.size(38.dp))
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.frozen_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.textPrimary,
-                )
-                Text(
-                    text = stringResource(R.string.frozen_card_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                )
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = stringResource(R.string.frozen_rules),
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.textSecondary,
-        )
-        Spacer(Modifier.height(12.dp))
-        ChoiceLabel(stringResource(R.string.frozen_size))
-        val sizes = BoardSize.values().toList()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectableGroup(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            for (row in sizes.chunked(MATCH_SIZE_COLUMNS)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (boardSize in row) {
-                        ChoiceChip(
-                            text = stringResource(boardNameRes(boardSize)),
-                            selected = boardSize == vm.frozenSize,
-                            onClick = { vm.updateFrozenSize(boardSize) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    for (k in row.size until MATCH_SIZE_COLUMNS) Spacer(Modifier.weight(1f))
-                }
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) { badge() }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
             Text(
-                text = stringResource(R.string.best_label),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textMuted,
-                modifier = Modifier.weight(1f),
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.textPrimary,
             )
-            if (best != null) {
-                Text(text = formatDuration(best), style = numberTextStyle(16f, colors.gold))
-            } else {
-                Text(
-                    text = stringResource(R.string.best_time_none),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textMuted,
-                )
-            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+            )
         }
-        Spacer(Modifier.height(14.dp))
-        GlowTextButton(
-            text = stringResource(R.string.frozen_start),
-            onClick = { vm.startFrozen() },
-            modifier = Modifier.fillMaxWidth(),
-            primary = true,
-            accent = colors.primary,
-        )
     }
 }
 
-/**
- * Matches for two players on one phone: a card with the mode (territory or five-move war), the rules
- * of that mode in short, the board size and, for a territory match, the moves per turn as radio groups,
- * and a button that starts the match. A war always has its fixed five moves. The choices live in the
- * view model; the walls follow the free-play switch above.
- */
+/** Entry to the campaign map with the completed levels and the stars collected so far. */
 @Composable
-private fun ColumnScope.MatchSection(vm: GameViewModel) {
-    SectionTitle(stringResource(R.string.match_section))
+private fun CampaignCard(progress: CampaignProgress, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(18.dp)
     val colors = themeColors
-    val first = colors.players[0]
-    val second = colors.players[1]
-    val resources = LocalContext.current.resources
-    val mode = vm.matchMode
-    val war = mode == MatchMode.WAR
-    Column(
-        modifier = Modifier
+    val accent = colors.gold
+    val levelCount = Campaign.all.size
+    val completed = Campaign.all.count { progress.isCompleted(it) }
+    val stars = progress.totalStars
+    val maxStars = levelCount * CampaignProgress.MAX_STARS
+    val starsDescription = stringResource(R.string.campaign_stars_total_desc, stars, maxStars)
+    Row(
+        modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .background(colors.panel.copy(alpha = CARD_PANEL_ALPHA))
             .background(
                 Brush.horizontalGradient(
-                    listOf(first.copy(alpha = 0.12f), first.copy(alpha = 0f), second.copy(alpha = 0.12f)),
+                    listOf(accent.copy(alpha = 0.18f), colors.secondary.copy(alpha = 0.14f), colors.secondary.copy(alpha = 0f)),
                 ),
             )
-            .border(1.dp, colors.panelBorder.copy(alpha = 0.7f), shape)
+            .border(1.dp, accent.copy(alpha = 0.55f), shape)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Canvas(Modifier.size(38.dp)) { drawPlayersBadge(first, second) }
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(if (war) R.string.war_title else R.string.match_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.textPrimary,
-                )
-                Text(
-                    text = stringResource(if (war) R.string.war_card_subtitle else R.string.match_card_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                )
-            }
+        Canvas(Modifier.size(38.dp)) { drawStarIcon(accent) }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.campaign_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.textPrimary,
+            )
+            Text(
+                text = stringResource(R.string.campaign_card_subtitle, completed, levelCount),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+            )
         }
-        Spacer(Modifier.height(12.dp))
-        ChoiceLabel(stringResource(R.string.match_mode))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            for (option in MatchMode.values()) {
-                ChoiceChip(
-                    text = stringResource(
-                        when (option) {
-                            MatchMode.TERRITORY -> R.string.match_mode_territory
-                            MatchMode.WAR -> R.string.match_mode_war
-                        },
-                    ),
-                    selected = option == mode,
-                    onClick = { vm.updateMatchMode(option) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.width(8.dp))
         Text(
-            text = stringResource(if (war) R.string.war_rules else R.string.match_rules),
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.textSecondary,
-        )
-        Spacer(Modifier.height(12.dp))
-        ChoiceLabel(stringResource(R.string.match_size))
-        val sizes = BoardSize.values().toList()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectableGroup(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            for (row in sizes.chunked(MATCH_SIZE_COLUMNS)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (boardSize in row) {
-                        ChoiceChip(
-                            text = stringResource(boardNameRes(boardSize)),
-                            selected = boardSize == vm.matchSize,
-                            onClick = { vm.updateMatchSize(boardSize) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    for (k in row.size until MATCH_SIZE_COLUMNS) Spacer(Modifier.weight(1f))
-                }
-            }
-        }
-        // A war has a fixed number of moves, so only a territory match offers the choice.
-        if (!war) {
-            Spacer(Modifier.height(12.dp))
-            ChoiceLabel(stringResource(R.string.match_moves_per_turn))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                for (moves in MatchEngine.MIN_MOVES_PER_TURN..MatchEngine.MAX_MOVES_PER_TURN) {
-                    ChoiceChip(
-                        text = moves.toString(),
-                        selected = moves == vm.matchMovesPerTurn,
-                        onClick = { vm.updateMatchMovesPerTurn(moves) },
-                        modifier = Modifier.weight(1f),
-                        description = resources.getQuantityString(R.plurals.match_moves_desc, moves, moves),
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-        GlowTextButton(
-            text = stringResource(R.string.match_start),
-            onClick = { vm.startMatch() },
-            modifier = Modifier.fillMaxWidth(),
-            primary = true,
-            accent = colors.primary,
+            text = stringResource(R.string.campaign_stars_total, stars, maxStars),
+            style = numberTextStyle(16f, accent),
+            modifier = Modifier.semantics { contentDescription = starsDescription },
         )
     }
 }
 
-/** Board sizes per row in the match card; two keep the longest size name on one line on a 360 dp screen. */
-private const val MATCH_SIZE_COLUMNS = 2
+/**
+ * Bar of the home screen: three buttons, each with an icon and a text label, for the statistics, the
+ * rules and the settings. Side by side and of equal size, the icon above the label; [stacked] puts
+ * them one per row, the icon before the label, for a large font on a narrow screen.
+ */
+@Composable
+private fun HomeBar(vm: GameViewModel, modifier: Modifier = Modifier, stacked: Boolean = false) {
+    val buttons: @Composable (Modifier) -> Unit = { buttonModifier ->
+        HomeBarButton(
+            label = stringResource(R.string.stats_title),
+            onClick = { vm.openStats() },
+            stacked = stacked,
+            modifier = buttonModifier,
+        ) { accent -> Canvas(Modifier.size(20.dp)) { drawBarsIcon(accent) } }
+        HomeBarButton(
+            label = stringResource(R.string.how_to_title),
+            onClick = { vm.openHowTo() },
+            stacked = stacked,
+            modifier = buttonModifier,
+        ) { accent ->
+            Text(
+                text = "?",
+                style = numberTextStyle(20f, accent),
+                // The mark is decoration; the label next to it names the button.
+                modifier = Modifier.clearAndSetSemantics { },
+            )
+        }
+        HomeBarButton(
+            label = stringResource(R.string.settings_title),
+            onClick = { vm.openMenuPage(Screen.SETTINGS) },
+            stacked = stacked,
+            modifier = buttonModifier,
+        ) { accent -> Canvas(Modifier.size(22.dp)) { drawGearIcon(accent) } }
+    }
+    if (stacked) {
+        Column(
+            modifier = modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            buttons(Modifier.fillMaxWidth())
+        }
+    } else {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            buttons(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            )
+        }
+    }
+}
 
-/** Title of a group of choices in the match card. */
+/**
+ * One button of [HomeBar]: [icon] in the accent colour and [label] on a translucent panel with an
+ * accent border; the icon above the label, or before it when [stacked]. The label may wrap.
+ */
+@Composable
+private fun HomeBarButton(
+    label: String,
+    onClick: () -> Unit,
+    stacked: Boolean,
+    modifier: Modifier = Modifier,
+    icon: @Composable (accent: Color) -> Unit,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    val colors = themeColors
+    val accent = colors.primary
+    val frame = modifier
+        .heightIn(min = if (stacked) 56.dp else 64.dp)
+        .clip(shape)
+        .background(colors.panel.copy(alpha = CARD_PANEL_ALPHA))
+        .border(1.dp, accent.copy(alpha = 0.55f), shape)
+        .clickable(role = Role.Button, onClick = onClick)
+    if (stacked) {
+        Row(
+            modifier = frame.padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { icon(accent) }
+            Spacer(Modifier.width(14.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.textPrimary,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    } else {
+        Column(
+            modifier = frame.padding(horizontal = 4.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { icon(accent) }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.textPrimary,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+/** Three rising bars on a common base line: "statistics". */
+private fun DrawScope.drawBarsIcon(color: Color) {
+    val w = size.minDimension
+    val bar = w * 0.22f
+    val gap = (w - 3f * bar) / 2f
+    val heights = floatArrayOf(0.45f, 0.7f, 1f)
+    for (k in heights.indices) {
+        val h = w * heights[k]
+        drawRect(
+            color = color,
+            topLeft = Offset(k * (bar + gap), w - h),
+            size = Size(bar, h),
+        )
+    }
+}
+
+/** Cog wheel with eight teeth and a hole: "settings". */
+private fun DrawScope.drawGearIcon(color: Color) {
+    val c = center
+    val r = size.minDimension / 2f
+    for (k in 0 until 8) {
+        val angle = (k * PI / 4.0).toFloat()
+        val dx = cos(angle)
+        val dy = sin(angle)
+        drawLine(
+            color = color,
+            start = Offset(c.x + dx * r * 0.5f, c.y + dy * r * 0.5f),
+            end = Offset(c.x + dx * r * 0.98f, c.y + dy * r * 0.98f),
+            strokeWidth = r * 0.32f,
+        )
+    }
+    // A ring rather than a filled disc, so the hole needs no clearing of the teeth under it.
+    drawCircle(color = color, radius = r * 0.52f, center = c, style = Stroke(width = r * 0.36f))
+}
+
+/** Two overlapping hexagons in the players' colours: "two players". */
+internal fun DrawScope.drawPlayersBadge(first: Color, second: Color) {
+    val w = size.minDimension
+    val radius = w * 0.3f
+    drawPlayerHex(first, filled = true, center = Offset(w * 0.32f, w * 0.38f), radius = radius)
+    drawPlayerHex(second, filled = true, center = Offset(w * 0.68f, w * 0.62f), radius = radius)
+}
+
+/** Title of a group of choices in a mode card. */
 @Composable
 internal fun ChoiceLabel(text: String) {
     Text(
@@ -568,7 +717,7 @@ internal fun ChoiceLabel(text: String) {
 }
 
 /**
- * One option of a radio group in the match card: [text] in a rounded box, outlined in the accent colour
+ * One option of a radio group in a mode card: [text] in a rounded box, outlined in the accent colour
  * with a light accent tint when [selected]. [description] replaces [text] for accessibility services.
  */
 @Composable
@@ -606,14 +755,6 @@ internal fun ChoiceChip(
     }
 }
 
-/** Two overlapping hexagons in the players' colours: "two players". */
-private fun DrawScope.drawPlayersBadge(first: Color, second: Color) {
-    val w = size.minDimension
-    val radius = w * 0.3f
-    drawPlayerHex(first, filled = true, center = Offset(w * 0.32f, w * 0.38f), radius = radius)
-    drawPlayerHex(second, filled = true, center = Offset(w * 0.68f, w * 0.62f), radius = radius)
-}
-
 /** Badge colour of board [index] of [count]: runs through the theme's board accents; the statistics use it too. */
 internal fun boardAccent(index: Int, count: Int, colors: UiPalette): Color {
     val stops = colors.boardAccents
@@ -623,12 +764,6 @@ internal fun boardAccent(index: Int, count: Int, colors: UiPalette): Color {
     val k = minOf(stops.size - 2, scaled.toInt())
     return lerp(stops[k], stops[k + 1], scaled - k)
 }
-
-/**
- * Hardness levels the free-play menu offers: plain, hard and very hard boards
- * ([com.example.spheresweeper.logic.FreeGameSpec.hardness]). Level 1 exists but has no menu entry.
- */
-private val HARD_MENU_LEVELS = listOf(0, 2, 3)
 
 /**
  * Name of the board hardness [level] ([com.example.spheresweeper.logic.FreeGameSpec.hardness]), 0 for
@@ -665,248 +800,9 @@ internal fun SectionTitle(text: String) {
     )
 }
 
-@Composable
-private fun BoardCard(boardSize: BoardSize, accent: Color, best: Long?, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
-    val colors = themeColors
-    val resources = LocalContext.current.resources
-    val cells = resources.getQuantityString(R.plurals.cells_count, boardSize.cellCount, boardSize.cellCount)
-    // With ocean the mine count follows the drawn land, so the card shows the count for the expected land.
-    val mineCount = boardSize.expectedMines
-    val mines = resources.getQuantityString(
-        if (boardSize.islands > 0) R.plurals.mines_count_approx else R.plurals.mines_count,
-        mineCount, mineCount,
-    )
-    val details = if (boardSize.lives > 1) {
-        val lives = resources.getQuantityString(R.plurals.lives_count, boardSize.lives, boardSize.lives)
-        stringResource(R.string.board_details_lives, cells, mines, lives)
-    } else {
-        stringResource(R.string.board_details, cells, mines)
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(colors.panel.copy(alpha = CARD_PANEL_ALPHA))
-            .background(
-                Brush.horizontalGradient(
-                    listOf(accent.copy(alpha = 0.16f), accent.copy(alpha = 0f)),
-                ),
-            )
-            .border(1.dp, accent.copy(alpha = 0.45f), shape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        HexBadge(accent, Modifier.size(38.dp))
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = stringResource(boardNameRes(boardSize)),
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.textPrimary,
-            )
-            Text(
-                text = details,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary,
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        Column(horizontalAlignment = Alignment.End) {
-            if (best != null) {
-                Text(
-                    text = stringResource(R.string.best_label),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textMuted,
-                )
-                Text(
-                    text = formatDuration(best),
-                    style = numberTextStyle(16f, colors.gold),
-                )
-            } else {
-                Text(
-                    text = stringResource(R.string.best_time_none),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textMuted,
-                )
-            }
-        }
-    }
-}
-
-/** Entry to the campaign map with the completed levels and the stars collected so far. */
-@Composable
-private fun CampaignCard(progress: CampaignProgress, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
-    val colors = themeColors
-    val accent = colors.gold
-    val levelCount = Campaign.all.size
-    val completed = Campaign.all.count { progress.isCompleted(it) }
-    val stars = progress.totalStars
-    val maxStars = levelCount * CampaignProgress.MAX_STARS
-    val starsDescription = stringResource(R.string.campaign_stars_total_desc, stars, maxStars)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(colors.panel.copy(alpha = CARD_PANEL_ALPHA))
-            .background(
-                Brush.horizontalGradient(
-                    listOf(accent.copy(alpha = 0.18f), colors.secondary.copy(alpha = 0.14f), colors.secondary.copy(alpha = 0f)),
-                ),
-            )
-            .border(1.dp, accent.copy(alpha = 0.55f), shape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Canvas(Modifier.size(38.dp)) { drawStarIcon(accent) }
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = stringResource(R.string.campaign_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.textPrimary,
-            )
-            Text(
-                text = stringResource(R.string.campaign_card_subtitle, completed, levelCount),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary,
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = stringResource(R.string.campaign_stars_total, stars, maxStars),
-            style = numberTextStyle(16f, accent),
-            modifier = Modifier.semantics { contentDescription = starsDescription },
-        )
-    }
-}
-
-/** Entry to the "How to play" screen: the rules and a legend of the cell marks. */
-@Composable
-private fun HowToCard(onClick: () -> Unit) {
-    EntryCard(
-        title = stringResource(R.string.how_to_title),
-        subtitle = stringResource(R.string.how_to_card_subtitle),
-        onClick = onClick,
-    ) { accent ->
-        Text(
-            text = "?",
-            style = numberTextStyle(18f, accent),
-            // The mark is decoration; the title next to it names the button.
-            modifier = Modifier.clearAndSetSemantics { },
-        )
-    }
-}
-
-/** Entry to the statistics of finished games. */
-@Composable
-private fun StatsCard(onClick: () -> Unit) {
-    EntryCard(
-        title = stringResource(R.string.stats_title),
-        subtitle = stringResource(R.string.stats_card_subtitle),
-        onClick = onClick,
-    ) { accent ->
-        // Decoration like the "How to play" mark: a Canvas has no semantics, so the title names the button.
-        Canvas(Modifier.size(18.dp)) { drawBarsIcon(accent) }
-    }
-}
-
-/**
- * Menu card that opens another screen: a hexagon outline in the theme's primary colour with [badge]
- * inside it, then [title] and [subtitle]. [badge] gets the accent colour.
- */
-@Composable
-private fun EntryCard(
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-    badge: @Composable (accent: Color) -> Unit,
-) {
-    val shape = RoundedCornerShape(18.dp)
-    val colors = themeColors
-    val accent = colors.primary
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(colors.panel.copy(alpha = CARD_PANEL_ALPHA))
-            .background(
-                Brush.horizontalGradient(
-                    listOf(accent.copy(alpha = 0.14f), accent.copy(alpha = 0f)),
-                ),
-            )
-            .border(1.dp, accent.copy(alpha = 0.45f), shape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
-            Spacer(
-                Modifier
-                    .fillMaxSize()
-                    .hexOutline(accent),
-            )
-            badge(accent)
-        }
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.textPrimary,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary,
-            )
-        }
-    }
-}
-
-/** Three rising bars on a common base line: "statistics". */
-private fun DrawScope.drawBarsIcon(color: Color) {
-    val w = size.minDimension
-    val bar = w * 0.22f
-    val gap = (w - 3f * bar) / 2f
-    val heights = floatArrayOf(0.45f, 0.7f, 1f)
-    for (k in heights.indices) {
-        val h = w * heights[k]
-        drawRect(
-            color = color,
-            topLeft = Offset(k * (bar + gap), w - h),
-            size = Size(bar, h),
-        )
-    }
-}
-
-/**
- * Hexagon outline, the badge of the menu's entry cards ([EntryCard]). It has no fill: on a tint of the
- * accent the question mark in the accent colour would drop below 4.5:1. The path and the stroke are
- * built when the size or [accent] changes, not on every draw.
- */
-private fun Modifier.hexOutline(accent: Color): Modifier = drawWithCache {
-    val cx = size.width / 2f
-    val cy = size.height / 2f
-    val outer = size.minDimension * 0.48f
-    val path = Path()
-    for (k in 0 until 6) {
-        val angle = (PI / 6.0 + k * PI / 3.0).toFloat()
-        val x = cx + cos(angle) * outer
-        val y = cy + sin(angle) * outer
-        if (k == 0) path.moveTo(x, y) else path.lineTo(x, y)
-    }
-    path.close()
-    val stroke = Stroke(width = 1.5.dp.toPx())
-    onDrawBehind { drawPath(path, accent, style = stroke) }
-}
-
 /** Glowing hexagon used as the board-size badge. */
 @Composable
-private fun HexBadge(accent: Color, modifier: Modifier = Modifier) {
+internal fun HexBadge(accent: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val c = center
         val outer = size.minDimension * 0.48f
@@ -942,213 +838,9 @@ private fun HexBadge(accent: Color, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * Settings, the theme choice and the results backup. [onExport] and [onImport] open the file pickers
- * that [MenuScreen] registers.
- */
+/** A switch with a title and a description on a panel row; the whole row toggles it. */
 @Composable
-private fun ColumnScope.SettingsSection(vm: GameViewModel, onExport: () -> Unit, onImport: () -> Unit) {
-    SectionTitle(stringResource(R.string.settings_title))
-    SettingRow(
-        title = stringResource(R.string.setting_long_press),
-        description = stringResource(R.string.setting_long_press_desc),
-        checked = vm.flagByLongPress,
-        onCheckedChange = { vm.updateFlagByLongPress(it) },
-    )
-    Spacer(Modifier.height(10.dp))
-    SettingRow(
-        title = stringResource(R.string.setting_haptics),
-        description = stringResource(R.string.setting_haptics_desc),
-        checked = vm.hapticsEnabled,
-        onCheckedChange = { vm.updateHapticsEnabled(it) },
-    )
-    Spacer(Modifier.height(16.dp))
-    ThemePicker(selected = vm.theme, onSelect = { vm.updateTheme(it) })
-    Spacer(Modifier.height(16.dp))
-    BackupButtons(onExport, onImport)
-}
-
-/**
- * Export and import of results and settings through a text file the player picks with the system file
- * picker, so they survive uninstalling the app. [onExport] and [onImport] open the pickers; the view
- * model writes or reads the file off the main thread and merges an import into the stored results
- * ([SaveBackup.merge]), and [MenuScreen] shows a short message about how it went.
- */
-@Composable
-private fun BackupButtons(onExport: () -> Unit, onImport: () -> Unit) {
-    val colors = themeColors
-    Text(
-        text = stringResource(R.string.backup_title),
-        style = MaterialTheme.typography.titleMedium,
-        color = colors.textPrimary,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 4.dp),
-    )
-    Text(
-        text = stringResource(R.string.backup_desc),
-        style = MaterialTheme.typography.bodySmall,
-        color = colors.textSecondary,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 4.dp, bottom = 8.dp),
-    )
-    GlowTextButton(
-        text = stringResource(R.string.backup_export),
-        onClick = onExport,
-        modifier = Modifier.fillMaxWidth(),
-        primary = false,
-    )
-    Spacer(Modifier.height(10.dp))
-    GlowTextButton(
-        text = stringResource(R.string.backup_import),
-        onClick = onImport,
-        modifier = Modifier.fillMaxWidth(),
-        primary = false,
-    )
-}
-
-/** Message the menu shows for [result]. */
-private fun backupMessageRes(result: BackupResult): Int = when (result) {
-    BackupResult.EXPORTED -> R.string.backup_export_done
-    BackupResult.EXPORT_FAILED -> R.string.backup_export_failed
-    BackupResult.IMPORTED -> R.string.backup_import_done
-    BackupResult.IMPORT_FAILED -> R.string.backup_import_failed
-    BackupResult.IMPORT_INVALID -> R.string.backup_import_invalid
-}
-
-/**
- * Theme choice: one tile per registered theme, drawn in that theme's own colours and font, with its
- * name, a "123" sample in its number colours and dots of its ball palette. The tiles form a radio
- * group for accessibility services; a choice applies at once.
- */
-@Composable
-private fun ThemePicker(selected: GameTheme, onSelect: (GameTheme) -> Unit) {
-    Text(
-        text = stringResource(R.string.setting_theme),
-        style = MaterialTheme.typography.titleMedium,
-        color = themeColors.textPrimary,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 4.dp, bottom = 8.dp),
-    )
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .selectableGroup(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        for (row in GameThemes.all.chunked(THEME_COLUMNS)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                for (theme in row) {
-                    ThemeTile(
-                        theme = theme,
-                        selected = theme.id == selected.id,
-                        onClick = { onSelect(theme) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                // A short last row keeps the tile width of the full rows.
-                for (k in row.size until THEME_COLUMNS) Spacer(Modifier.weight(1f))
-            }
-        }
-    }
-}
-
-/** One theme in its own background, font and colours; the selected tile has a thick accent border. */
-@Composable
-private fun ThemeTile(theme: GameTheme, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(16.dp)
-    val ui = theme.ui
-    val sphere = theme.sphere
-    val font = theme.font
-    val name = stringResource(theme.nameRes)
-    val description = stringResource(R.string.setting_theme_desc, name)
-    val numbers = sphere.numbers
-    val southCovered = sphere.covered.first()
-    val northCovered = sphere.covered.last()
-    val dots = listOf(
-        Color(southCovered.r, southCovered.g, southCovered.b),
-        Color(northCovered.r, northCovered.g, northCovered.b),
-        Color(sphere.flag),
-        Color(sphere.far),
-    )
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .background(Brush.verticalGradient(listOf(ui.backgroundTop, ui.backgroundBottom)))
-            .border(
-                width = if (selected) 2.5.dp else 1.dp,
-                color = if (selected) ui.primary else ui.panelBorder.copy(alpha = 0.8f),
-                shape = shape,
-            )
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .semantics { contentDescription = description }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = name,
-                style = TextStyle(
-                    color = ui.textPrimary,
-                    fontSize = (17f * font.scale).sp,
-                    fontFamily = font.family,
-                    fontWeight = font.weight ?: FontWeight.SemiBold,
-                ),
-                maxLines = 1,
-                modifier = Modifier.weight(1f),
-            )
-            RadioMark(selected = selected, color = ui.primary, ring = ui.textSecondary)
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(sphere.revealedSwatch))
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-            ) {
-                for (n in 1..3) {
-                    Text(
-                        text = n.toString(),
-                        style = TextStyle(
-                            color = Color(numbers[minOf(n, numbers.size - 1)]),
-                            fontSize = (18f * font.scale).sp,
-                            fontFamily = font.family,
-                            fontWeight = font.weight ?: FontWeight.Bold,
-                            fontFeatureSettings = "tnum, lnum",
-                        ),
-                    )
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            for (dot in dots) {
-                Spacer(Modifier.width(4.dp))
-                Canvas(Modifier.size(12.dp)) {
-                    drawCircle(dot)
-                    drawCircle(ui.textPrimary.copy(alpha = 0.25f), style = Stroke(width = 1.dp.toPx()))
-                }
-            }
-        }
-    }
-}
-
-/** Radio indicator of a theme tile: a ring, filled in [color] when [selected]. */
-@Composable
-private fun RadioMark(selected: Boolean, color: Color, ring: Color) {
-    Canvas(Modifier.size(18.dp)) {
-        val r = size.minDimension / 2f
-        val stroke = 1.8.dp.toPx()
-        drawCircle(if (selected) color else ring, radius = r - stroke / 2f, style = Stroke(width = stroke))
-        if (selected) drawCircle(color, radius = r * 0.5f)
-    }
-}
-
-/** Theme tiles per row in the settings. */
-private const val THEME_COLUMNS = 2
-
-@Composable
-private fun SettingRow(
+internal fun SettingRow(
     title: String,
     description: String,
     checked: Boolean,

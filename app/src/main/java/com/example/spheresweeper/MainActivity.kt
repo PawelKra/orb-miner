@@ -21,12 +21,19 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.spheresweeper.data.GamePreferences
 import com.example.spheresweeper.ui.CampaignScreen
+import com.example.spheresweeper.ui.FreePlayScreen
+import com.example.spheresweeper.ui.FrozenScreen
 import com.example.spheresweeper.ui.GameScreen
 import com.example.spheresweeper.ui.GameViewModel
 import com.example.spheresweeper.ui.HowToPlayScreen
+import com.example.spheresweeper.ui.MatchScreen
 import com.example.spheresweeper.ui.MenuScreen
 import com.example.spheresweeper.ui.Screen
+import com.example.spheresweeper.ui.SettingsScreen
 import com.example.spheresweeper.ui.StatsScreen
+import com.example.spheresweeper.ui.ZombieRestoreFailedDialog
+import com.example.spheresweeper.ui.ZombieScreen
+import com.example.spheresweeper.ui.rememberBackupActions
 import com.example.spheresweeper.ui.theme.GameTheme
 import com.example.spheresweeper.ui.theme.GameThemes
 import com.example.spheresweeper.ui.theme.SphereSweeperTheme
@@ -45,8 +52,8 @@ class MainActivity : ComponentActivity() {
                 onDispose { }
             }
             // The game timer, and with it the horde of a zombie pursuit, stands while the app is in the
-            // background. A stop for a configuration change (a rotation) recreates the activity at once,
-            // and the view model knows it.
+            // background, and the game in progress, a pursuit included, is stored then. A stop for a
+            // configuration change (a rotation) recreates the activity at once, and the view model knows it.
             DisposableEffect(vm) {
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
@@ -60,6 +67,9 @@ class MainActivity : ComponentActivity() {
                 lifecycle.addObserver(observer)
                 onDispose { lifecycle.removeObserver(observer) }
             }
+            // The file pickers of the results backup sit above the screens, so a file picked while the
+            // activity was recreated, or the process ended, still arrives whichever screen shows then.
+            val backup = rememberBackupActions(vm)
             SphereSweeperTheme(theme) {
                 Box(
                     Modifier
@@ -77,8 +87,15 @@ class MainActivity : ComponentActivity() {
                             Screen.GAME -> GameScreen(vm)
                             Screen.HOW_TO -> HowToPlayScreen(vm)
                             Screen.STATS -> StatsScreen(stats = vm.stats, bestTimes = vm.bestTimes, onBack = { vm.backToMenu() })
+                            Screen.FREE_PLAY -> FreePlayScreen(vm)
+                            Screen.FROZEN -> FrozenScreen(vm)
+                            Screen.ZOMBIE -> ZombieScreen(vm)
+                            Screen.MATCH -> MatchScreen(vm)
+                            Screen.SETTINGS -> SettingsScreen(vm, backup)
                         }
                     }
+                    // Over any screen: a stored zombie pursuit could not be continued at the start.
+                    if (vm.zombieRestoreFailed) ZombieRestoreFailedDialog(vm)
                 }
             }
         }

@@ -146,25 +146,40 @@ object EssenceGame {
     /**
      * Plays [board] to its end with an [Autopilot] on the whole board ([Autopilot.runEverywhere]) and
      * counts the moves left to the player, who each time reveals one covered cell that the shown numbers
-     * prove safe ([PublicDeduction]) or, when there is none, flags one proven mine. That is the number of
-     * real decisions: the moves no single number decides, which a player who never guesses must make
-     * whatever the range of the autopilot. Changes [board]. Stops early, without counting further, when
-     * no such move exists, which a board of [NoGuessGenerator] never gives, or once the count reaches
-     * [limit], for a caller that only needs to know whether a board leaves that many.
+     * prove safe or, when there is none, flags one proven mine. The player looks for such a cell first
+     * with one number, two numbers and the mine counter ([PublicDeduction]), and only when these prove
+     * nothing with three or more numbers together ([DeepSolver.loadView]), as the very hard boards
+     * ([FreeGameSpec.hardness] 3) need. Either way the cell is one move. That is the number of real
+     * decisions: the moves no single number decides, which a player who never guesses must make
+     * whatever the range of the autopilot. A mine the player has proven and flagged stays known to the
+     * player, while the autopilot takes a player's flag only as [Autopilot] describes. Changes [board].
+     * Stops early, without counting further, when no such move exists, or once the count reaches
+     * [limit], for a caller that only needs to know whether a board leaves that many. A board of
+     * [NoGuessGenerator] always has such a move up to the deep rule; only that rule's windows, which are
+     * bounded ([DeepSolver.windowCells]) and so depend on the cells resolved so far, can now and then
+     * miss on a very hard board, in this order of play, a move they found in the generator's. The count
+     * is then that of the moves before.
+     *
+     * On a board that one number, two numbers and the mine counter clear, the deep rule is never asked
+     * and every flag of the player is one the autopilot takes, so the count is the one these rules give.
      */
     fun playerMoves(board: MinesweeperBoard, limit: Int = Int.MAX_VALUE): Int {
         // The links only bound a local run; settle, like runEverywhere, does not read them.
         val autopilot = Autopilot(board, board.neighbors)
         val deduction = PublicDeduction(board)
-        val known = BooleanArray(board.cellCount)
+        val deep by lazy { DeepView(board) }
+        val cellCount = board.cellCount
+        val known = BooleanArray(cellCount)
+        // Mines the player has proven and flagged; the autopilot takes only those PublicDeduction proves.
+        val proven = BooleanArray(cellCount)
         var moves = 0
         autopilot.settle()
         while (board.status == GameStatus.PLAYING && moves < limit) {
-            for (cell in 0 until board.cellCount) known[cell] = autopilot.isKnownMine(cell)
+            for (cell in 0 until cellCount) known[cell] = proven[cell] || autopilot.isKnownMine(cell)
             val state = deduction.solve(known)
             var safe = -1
             var mine = -1
-            for (cell in 0 until board.cellCount) {
+            for (cell in 0 until cellCount) {
                 if (board.isFlagged(cell) || known[cell]) continue
                 if (state[cell] == PublicDeduction.SAFE) {
                     safe = cell
@@ -172,14 +187,59 @@ object EssenceGame {
                 }
                 if (mine < 0 && state[cell] == PublicDeduction.MINE) mine = cell
             }
+            if (safe < 0 && mine < 0) {
+                val solver = deep.solve(known)
+                for (cell in 0 until cellCount) {
+                    if (board.isFlagged(cell) || known[cell] || board.isRevealed(cell)) continue
+                    if (solver.isRevealed(cell)) {
+                        safe = cell
+                        break
+                    }
+                    if (mine < 0 && solver.isMarked(cell)) mine = cell
+                }
+            }
             when {
                 safe >= 0 -> board.reveal(safe)
-                mine >= 0 -> board.toggleFlag(mine)
+                mine >= 0 -> {
+                    board.toggleFlag(mine)
+                    proven[mine] = true
+                }
                 else -> return moves
             }
             moves++
             autopilot.settle()
         }
         return moves
+    }
+
+    /**
+     * A [DeepSolver] on the view a player has of [board]: the numbers shown on revealed cells, the mine
+     * count, and as known mines the mines that went off and those a caller lists. One solver serves
+     * every call.
+     */
+    private class DeepView(private val board: MinesweeperBoard) {
+        private val cellCount = board.cellCount
+        private val solver = DeepSolver(board.neighbors, BooleanArray(cellCount) { board.isPresent(it) })
+        private val numbers = IntArray(cellCount)
+        private val shown = BooleanArray(cellCount)
+        private val revealed = BooleanArray(cellCount)
+        private val knownMines = BooleanArray(cellCount)
+
+        /**
+         * Runs the solver on the board as the player sees it, with [known] (true mines only) and the
+         * mines that went off as known mines, and returns it: a covered cell proven safe is then
+         * [DeepSolver.isRevealed], a proven mine [DeepSolver.isMarked].
+         */
+        fun solve(known: BooleanArray): DeepSolver {
+            for (cell in 0 until cellCount) {
+                revealed[cell] = board.isRevealed(cell)
+                shown[cell] = revealed[cell] && board.showsNumber(cell)
+                numbers[cell] = if (shown[cell]) board.adjacentMines(cell) else 0
+                knownMines[cell] = !revealed[cell] && (known[cell] || board.isDetonated(cell))
+            }
+            solver.loadView(numbers, shown, revealed, knownMines, board.mineCount)
+            solver.run()
+            return solver
+        }
     }
 }

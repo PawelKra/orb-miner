@@ -50,8 +50,9 @@ data class SnapshotView(val w: Float, val x: Float, val y: Float, val z: Float, 
 
 /**
  * Match part of a [GameSnapshot]: the [mode] and [movesPerTurn] of the match, whether the board waits
- * behind the handoff panel for the next player ([handoffPending]) and the last view of each player
- * ([playerViews], one per [MatchEngine.PLAYERS]). Any other number of views throws
+ * behind the handoff panel for the next player ([handoffPending]), the last view of each player
+ * ([playerViews], one per [MatchEngine.PLAYERS]) and the player who started ([firstPlayer],
+ * [MatchEngine.firstPlayer]). Any other number of views or a first player who is not a player throws
  * IllegalArgumentException, so a malformed snapshot fails where it is made.
  */
 data class SnapshotMatch(
@@ -59,11 +60,33 @@ data class SnapshotMatch(
     val movesPerTurn: Int,
     val handoffPending: Boolean,
     val playerViews: List<SnapshotView>,
+    val firstPlayer: Int = 0,
 ) {
     init {
         require(playerViews.size == MatchEngine.PLAYERS) {
             "a match snapshot needs ${MatchEngine.PLAYERS} player views, got ${playerViews.size}"
         }
+        require(firstPlayer in 0 until MatchEngine.PLAYERS) { "first player $firstPlayer" }
+    }
+}
+
+/**
+ * Zombie part of a [GameSnapshot]: the [level] the pursuit is played at, the speed of its horde
+ * ([unitsPerSecond], fixed when the pursuit started), the game-clock time the horde had been moved to
+ * ([clockMillis]) and the horde itself ([trail], [ZombieTrail.state]). Values out of range throw
+ * IllegalArgumentException, so a malformed snapshot fails where it is made.
+ */
+data class SnapshotZombie(
+    val level: Int,
+    val unitsPerSecond: Double,
+    val clockMillis: Long,
+    val trail: ZombieTrail.State,
+) {
+    init {
+        require(level in ZombieProgress.MIN_LEVEL..ZombieProgress.MAX_LEVEL) { "zombie level $level" }
+        require(unitsPerSecond > 0.0 && unitsPerSecond.isFinite()) { "units per second $unitsPerSecond" }
+        require(clockMillis >= 0L && trail.clockMillis >= 0L) { "negative zombie clock" }
+        require(trail.units >= 0.0 && trail.units.isFinite()) { "zombie units ${trail.units}" }
     }
 }
 
@@ -83,19 +106,27 @@ data class SnapshotMatch(
  * the lives lost and, in a match, the scores, the owners and the turn.
  *
  * [hintsLeft], [playerMoved] and [elapsedMillis] (the time the timer showed) restore what the moves do
- * not; [view] is the view of the ball. [match] is set for a match only.
+ * not; [view] is the view of the ball. [match] is set for a match only. [zombie] is set for a zombie
+ * pursuit only, played on a plain free-game board ([mode] a [GameMode.Free] without the autopilot and of
+ * hardness 0); it brings back the horde, which the moves alone do not, since it moves on a clock.
  *
  * Text form ([serialize]), version [VERSION]: entries separated by ";", fields by ",":
  * - `V,<version>`, always first;
  * - `B,<fields of GameStats.modeFields>`: the board;
- * - `X,<MatchMode>,<moves per turn>,<handoff 1/0>`: a match only, followed by one `P,<view>` per player;
+ * - `X,<MatchMode>,<moves per turn>,<handoff 1/0>,<first player>`: a match only, followed by one
+ *   `P,<view>` per player; a snapshot written before the first player was stored lacks the last field,
+ *   and its match was started by player 0;
  * - `K,<fingerprint>`;
  * - `S,<hints left>,<player moved 1/0>,<elapsed milliseconds>`;
  * - `W,<view>`, a view being `<w>,<x>,<y>,<z>,<zoom>`;
- * - `M` followed by one field per move, the tag of its [SnapshotAction] and the cell, e.g. `M,R12,F40`.
+ * - `M` followed by one field per move, the tag of its [SnapshotAction] and the cell, e.g. `M,R12,F40`;
+ * - a zombie pursuit only: `Z,<level>,<units per second>,<clock milliseconds>,<horde clock
+ *   milliseconds>,<units>`, then `ZE`, `ZQ`, `ZW` and `ZC`, each followed by one field per cell: the
+ *   eaten, lined-up, waiting and crossed cells of [ZombieTrail.State], in order.
  *
- * [parse] reads this version and, where it is safe, version 1 ([OLD_VERSION]); it gives null for
- * anything else, so a snapshot of another version or a damaged one is dropped, never guessed at.
+ * [parse] reads this version, version 2 ([PREVIOUS_VERSION]) and, where it is safe, version 1
+ * ([OLD_VERSION]); it gives null for anything else, so a snapshot of another version or a damaged one is
+ * dropped, never guessed at.
  */
 data class GameSnapshot(
     val mode: GameMode,
@@ -106,9 +137,13 @@ data class GameSnapshot(
     val playerMoved: Boolean,
     val elapsedMillis: Long,
     val view: SnapshotView,
+    val zombie: SnapshotZombie? = null,
 ) {
     init {
         require(match == null || (mode is GameMode.Free && !mode.essence)) { "a match is played on a free-game board" }
+        require(zombie == null || (match == null && mode is GameMode.Free && !mode.essence && mode.hardness == 0)) {
+            "a zombie pursuit is played alone on a plain free-game board"
+        }
         require(hintsLeft >= 0) { "negative hints left $hintsLeft" }
         require(elapsedMillis >= 0L) { "negative elapsed time $elapsedMillis" }
     }
@@ -152,12 +187,13 @@ data class GameSnapshot(
     }
 
     /**
-     * Replays [moves] through [engine], a new match on a board just rebuilt from [mode]. True when no
-     * move was ignored and the match is still under way afterwards; false otherwise, and then the
-     * engine and its board must be dropped. Always false for a single-player game.
+     * Replays [moves] through [engine], a new match on a board just rebuilt from [mode] and started by
+     * [SnapshotMatch.firstPlayer]. True when no move was ignored and the match is still under way
+     * afterwards; false otherwise, and then the engine and its board must be dropped. Always false for a
+     * single-player game, and for an engine started by another player.
      */
     fun replayOn(engine: MatchEngine): Boolean {
-        if (match == null) return false
+        if (match == null || engine.firstPlayer != match.firstPlayer) return false
         for (move in moves) {
             val result = when (move.action) {
                 SnapshotAction.REVEAL -> engine.reveal(move.cell)
@@ -176,29 +212,52 @@ data class GameSnapshot(
         entries.add(fields(VERSION_TAG, VERSION))
         entries.add((listOf<Any>(BOARD_TAG) + GameStats.modeFields(mode)).joinToString(FIELD_SEPARATOR))
         if (match != null) {
-            entries.add(fields(MATCH_TAG, match.mode.name, match.movesPerTurn, flag(match.handoffPending)))
+            entries.add(
+                fields(MATCH_TAG, match.mode.name, match.movesPerTurn, flag(match.handoffPending), match.firstPlayer),
+            )
             for (playerView in match.playerViews) entries.add(viewEntry(PLAYER_VIEW_TAG, playerView))
         }
         entries.add(fields(FINGERPRINT_TAG, fingerprint))
         entries.add(fields(STATE_TAG, hintsLeft, flag(playerMoved), elapsedMillis))
         entries.add(viewEntry(VIEW_TAG, view))
         entries.add((listOf(MOVES_TAG) + moves.map { it.action.tag + it.cell }).joinToString(FIELD_SEPARATOR))
+        if (zombie != null) {
+            val trail = zombie.trail
+            entries.add(
+                fields(
+                    ZOMBIE_TAG, zombie.level, zombie.unitsPerSecond, zombie.clockMillis, trail.clockMillis,
+                    trail.units,
+                ),
+            )
+            entries.add(cellsEntry(ZOMBIE_EATEN_TAG, trail.eaten))
+            entries.add(cellsEntry(ZOMBIE_QUEUED_TAG, trail.queued))
+            entries.add(cellsEntry(ZOMBIE_WAITING_TAG, trail.waiting))
+            entries.add(cellsEntry(ZOMBIE_CROSSED_TAG, trail.crossed))
+        }
         return entries.joinToString(ENTRY_SEPARATOR)
     }
 
     companion object {
         /**
          * Format version [serialize] writes and [parse] reads. Version 2 added
-         * [SnapshotAction.AUTOPILOT_FLAG] and the silent cells to [fingerprint].
+         * [SnapshotAction.AUTOPILOT_FLAG] and the silent cells to [fingerprint]; version 3 added the
+         * zombie pursuit ([zombie]).
          */
-        const val VERSION = 2
+        const val VERSION = 3
 
         /**
-         * Older format version [parse] still reads, the one of games interrupted before [VERSION]. It
-         * differs only where [VERSION] added something, so [parse] keeps such a snapshot when neither
-         * addition can matter: a plain free game, a match or a campaign level, which have no silent cells
-         * (only frozen puzzles have them), and no Essence game, whose autopilot flags version 1 stored
-         * as the player's. Its moves must not use [SnapshotAction.AUTOPILOT_FLAG], unknown to it.
+         * Version before [VERSION], which [parse] reads as it is: it differs only in having no zombie
+         * pursuit, so such a snapshot reads as one of [VERSION] without [zombie].
+         */
+        const val PREVIOUS_VERSION = 2
+
+        /**
+         * Oldest format version [parse] still reads, the one of games interrupted before
+         * [PREVIOUS_VERSION]. It differs only where [PREVIOUS_VERSION] added something (it has no
+         * zombie pursuit either), so [parse] keeps such a snapshot when neither addition can matter: a
+         * plain free game, a match or a campaign level, which have no silent cells (only frozen puzzles
+         * have them), and no Essence game, whose autopilot flags version 1 stored as the player's. Its
+         * moves must not use [SnapshotAction.AUTOPILOT_FLAG], unknown to it.
          */
         const val OLD_VERSION = 1
 
@@ -215,6 +274,13 @@ data class GameSnapshot(
         private const val STATE_TAG = "S"
         private const val VIEW_TAG = "W"
         private const val MOVES_TAG = "M"
+        private const val ZOMBIE_TAG = "Z"
+        private const val ZOMBIE_EATEN_TAG = "ZE"
+        private const val ZOMBIE_QUEUED_TAG = "ZQ"
+        private const val ZOMBIE_WAITING_TAG = "ZW"
+        private const val ZOMBIE_CROSSED_TAG = "ZC"
+        private val ZOMBIE_TAGS =
+            setOf(ZOMBIE_TAG, ZOMBIE_EATEN_TAG, ZOMBIE_QUEUED_TAG, ZOMBIE_WAITING_TAG, ZOMBIE_CROSSED_TAG)
 
         /** Moves a single-player game can store, and those a match can. */
         private val SINGLE_ACTIONS =
@@ -261,14 +327,16 @@ data class GameSnapshot(
         private const val SILENT_MARK = Int.MIN_VALUE
 
         /**
-         * Reads the output of [serialize], and of version [OLD_VERSION] where that one is safe to
-         * continue. Never throws. Null for null or blank text, another version, a version [OLD_VERSION]
-         * snapshot of a frozen puzzle, an Essence game or with an autopilot flag, and any damage: a
-         * missing, repeated or unknown entry, a wrong field count, a field that is not a number or out of
-         * range, an unknown board size, level id, match mode or move tag, a move that
-         * does not belong to the kind of game, more than [MAX_MOVES] moves, a view that is not finite or
-         * has no length, or a match on anything but a plain free-game board (a campaign level, a frozen
-         * puzzle or an Essence game).
+         * Reads the output of [serialize], of version [PREVIOUS_VERSION], and of version [OLD_VERSION]
+         * where that one is safe to continue. Never throws. Null for null or blank text, another version,
+         * a version [OLD_VERSION] snapshot of a frozen puzzle, an Essence game or with an autopilot flag,
+         * a zombie pursuit in an older version, and any damage: a missing, repeated or unknown entry, a
+         * wrong field count, a field that is not a number or out of range, an unknown board size, level
+         * id, match mode or move tag, a move that does not belong to the kind of game, more than
+         * [MAX_MOVES] moves or cells in a list, a view that is not finite or has no length, a match on
+         * anything but a plain free-game board (a campaign level, a frozen puzzle or an Essence game), a
+         * zombie pursuit with only some of its entries, in a match or on anything but a plain free-game
+         * board of hardness 0.
          */
         fun parse(text: String?): GameSnapshot? {
             if (text.isNullOrBlank()) return null
@@ -279,13 +347,24 @@ data class GameSnapshot(
             }
         }
 
+        /**
+         * True when [text] has an entry of a zombie pursuit, whether [parse] can read it or not, so a
+         * stored pursuit that cannot be continued is still told apart from other games.
+         */
+        fun mentionsZombie(text: String?): Boolean {
+            if (text.isNullOrBlank()) return false
+            return text.split(ENTRY_SEPARATOR).any { it.substringBefore(FIELD_SEPARATOR).trim() in ZOMBIE_TAGS }
+        }
+
         private fun read(text: String): GameSnapshot? {
             val entries = text.split(ENTRY_SEPARATOR).map { entry -> entry.split(FIELD_SEPARATOR).map { it.trim() } }
-            val old = when (entries.first()) {
-                listOf(VERSION_TAG, VERSION.toString()) -> false
-                listOf(VERSION_TAG, OLD_VERSION.toString()) -> true
+            val version = when (entries.first()) {
+                listOf(VERSION_TAG, VERSION.toString()) -> VERSION
+                listOf(VERSION_TAG, PREVIOUS_VERSION.toString()) -> PREVIOUS_VERSION
+                listOf(VERSION_TAG, OLD_VERSION.toString()) -> OLD_VERSION
                 else -> return null
             }
+            val old = version == OLD_VERSION
             var mode: GameMode? = null
             var matchHead: List<String>? = null
             val playerViews = ArrayList<SnapshotView>()
@@ -293,6 +372,7 @@ data class GameSnapshot(
             var state: List<String>? = null
             var view: SnapshotView? = null
             var moves: List<SnapshotMove>? = null
+            val zombieEntries = HashMap<String, List<String>>()
             for (fields in entries.drop(1)) {
                 when (fields[0]) {
                     BOARD_TAG -> {
@@ -300,7 +380,8 @@ data class GameSnapshot(
                         mode = GameStats.parseMode(fields.drop(1)) ?: return null
                     }
                     MATCH_TAG -> {
-                        if (matchHead != null || fields.size != 4) return null
+                        // Without the first player (5th field) the match was started by player 0.
+                        if (matchHead != null || fields.size !in 4..5) return null
                         matchHead = fields
                     }
                     PLAYER_VIEW_TAG -> playerViews.add(parseView(fields) ?: return null)
@@ -321,6 +402,11 @@ data class GameSnapshot(
                         // "M" alone is a game without moves; split gives it one field.
                         moves = fields.drop(1).map { parseMove(it) ?: return null }
                     }
+                    in ZOMBIE_TAGS -> {
+                        // Older versions had no zombie pursuit.
+                        if (version != VERSION || zombieEntries.containsKey(fields[0])) return null
+                        zombieEntries[fields[0]] = fields
+                    }
                     else -> return null
                 }
             }
@@ -331,7 +417,9 @@ data class GameSnapshot(
                 if (perTurn !in MatchEngine.MIN_MOVES_PER_TURN..MatchEngine.MAX_MOVES_PER_TURN) return null
                 val handoff = parseFlag(head[3]) ?: return null
                 if (playerViews.size != MatchEngine.PLAYERS) return null
-                SnapshotMatch(matchMode, perTurn, handoff, playerViews.toList())
+                val first = if (head.size > 4) head[4].toIntOrNull() ?: return null else 0
+                if (first !in 0 until MatchEngine.PLAYERS) return null
+                SnapshotMatch(matchMode, perTurn, handoff, playerViews.toList(), first)
             }
             if (match == null && playerViews.isNotEmpty()) return null
             if (match != null && (mode !is GameMode.Free || mode.essence)) return null
@@ -342,7 +430,42 @@ data class GameSnapshot(
             val moved = parseFlag(state[2]) ?: return null
             val elapsed = state[3].toLongOrNull() ?: return null
             if (hintsLeft < 0 || elapsed < 0L) return null
-            return GameSnapshot(mode, match, fingerprint, moves, hintsLeft, moved, elapsed, view)
+            val zombie = if (zombieEntries.isEmpty()) null else parseZombie(zombieEntries) ?: return null
+            if (zombie != null && (match != null || mode !is GameMode.Free || mode.essence || mode.hardness != 0)) {
+                return null
+            }
+            return GameSnapshot(mode, match, fingerprint, moves, hintsLeft, moved, elapsed, view, zombie)
+        }
+
+        /** The zombie part from its entries by tag; null unless all five are there and read. */
+        private fun parseZombie(entries: Map<String, List<String>>): SnapshotZombie? {
+            val head = entries[ZOMBIE_TAG] ?: return null
+            if (head.size != 6) return null
+            val level = head[1].toIntOrNull() ?: return null
+            val unitsPerSecond = head[2].toDoubleOrNull() ?: return null
+            val clock = head[3].toLongOrNull() ?: return null
+            val trailClock = head[4].toLongOrNull() ?: return null
+            val units = head[5].toDoubleOrNull() ?: return null
+            val trail = ZombieTrail.State(
+                clockMillis = trailClock,
+                units = units,
+                eaten = parseCells(entries[ZOMBIE_EATEN_TAG] ?: return null) ?: return null,
+                queued = parseCells(entries[ZOMBIE_QUEUED_TAG] ?: return null) ?: return null,
+                waiting = parseCells(entries[ZOMBIE_WAITING_TAG] ?: return null) ?: return null,
+                crossed = parseCells(entries[ZOMBIE_CROSSED_TAG] ?: return null) ?: return null,
+            )
+            // Values out of range throw here, and parse turns that into null.
+            return SnapshotZombie(level, unitsPerSecond, clock, trail)
+        }
+
+        /** The cells of a list entry, the tag first; null for a field that is not a cell number. */
+        private fun parseCells(fields: List<String>): List<Int>? {
+            if (fields.size - 1 > MAX_MOVES) return null
+            // A tag alone is an empty list; split gives it one field.
+            return fields.drop(1).map { field ->
+                if (field.isEmpty() || !field.all { it in '0'..'9' }) return null
+                field.toIntOrNull() ?: return null
+            }
         }
 
         /**
@@ -374,6 +497,9 @@ data class GameSnapshot(
             val cell = digits.toIntOrNull() ?: return null
             return SnapshotMove(action, cell)
         }
+
+        private fun cellsEntry(tag: String, cells: List<Int>): String =
+            (listOf<Any>(tag) + cells).joinToString(FIELD_SEPARATOR)
 
         private fun viewEntry(tag: String, view: SnapshotView): String =
             fields(tag, view.w, view.x, view.y, view.z, view.zoom)

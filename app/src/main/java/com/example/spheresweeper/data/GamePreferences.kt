@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import com.example.spheresweeper.logic.BoardSize
 import com.example.spheresweeper.logic.GameStats
+import com.example.spheresweeper.logic.LastGame
 import com.example.spheresweeper.logic.MatchMode
 import com.example.spheresweeper.logic.SaveBackup
 import com.example.spheresweeper.logic.ZombieProgress
@@ -88,6 +89,20 @@ class GamePreferences(context: Context) {
             return BoardSize.values().firstOrNull { it.name == name }
         }
         set(value) = prefs.edit { putString(KEY_FROZEN_SIZE, value?.name) }
+
+    /** True when the hard tier was last chosen for a frozen puzzle; false before the first choice. */
+    var frozenHard: Boolean
+        get() = prefs.getBoolean(KEY_FROZEN_HARD, false)
+        set(value) = prefs.edit { putBoolean(KEY_FROZEN_HARD, value) }
+
+    /**
+     * Last game started, for the home screen's "play again" ([LastGame]), stored in the text form of
+     * [LastGame.serialize]; null before the first game and for text this version cannot read. It is no
+     * result or setting, so the backup file leaves it out.
+     */
+    var lastGame: LastGame?
+        get() = LastGame.parse(prefs.getString(KEY_LAST_GAME, null))
+        set(value) = prefs.edit { if (value == null) remove(KEY_LAST_GAME) else putString(KEY_LAST_GAME, value.serialize()) }
 
     /** Moves per turn last chosen for a two-player match, or null before the first choice. */
     var matchMovesPerTurn: Int?
@@ -257,6 +272,8 @@ class GamePreferences(context: Context) {
         const val KEY_MATCH_MOVES = "match_moves_per_turn"
         const val KEY_MATCH_MODE = "match_mode"
         const val KEY_FROZEN_SIZE = "frozen_size"
+        const val KEY_FROZEN_HARD = "frozen_hard"
+        const val KEY_LAST_GAME = "last_game"
         const val KEY_RANDOM_WALLS = "random_walls"
         const val KEY_ESSENCE = "essence_mode"
         const val KEY_BOARD_HARDNESS = "board_hardness"

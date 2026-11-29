@@ -8,8 +8,11 @@ import com.example.spheresweeper.logic.AutopilotRun
  * player's own and shows their order. Each wave of the run lights up [waveStepNanos] after the one before
  * it, so the glow spreads the way the moves followed from each other, and every cell fades out over
  * [FADE_NANOS]. All waves start within [MAX_SPREAD_NANOS], however many there are. Immutable.
+ *
+ * [anchor], when it is a cell, glows with the first wave too: the cell the player moved the autopilot
+ * to, so a move of the autopilot that changes nothing still shows where it went.
  */
-class AutopilotMarks(run: AutopilotRun, cellCount: Int, val startNanos: Long) {
+class AutopilotMarks(run: AutopilotRun, cellCount: Int, val startNanos: Long, anchor: Int = -1) {
 
     /** Per cell: 1 + the wave that changed it, 0 for a cell the run did not change. */
     private val wave = IntArray(cellCount)
@@ -26,6 +29,7 @@ class AutopilotMarks(run: AutopilotRun, cellCount: Int, val startNanos: Long) {
             val cell = run.cells[i]
             if (cell in 0 until cellCount) wave[cell] = run.waves[i] + 1
         }
+        if (anchor in 0 until cellCount) wave[anchor] = 1
     }
 
     /** Strength of the glow on [cell] at [nowNanos] (System.nanoTime()), in 0..[MAX_ALPHA]. */

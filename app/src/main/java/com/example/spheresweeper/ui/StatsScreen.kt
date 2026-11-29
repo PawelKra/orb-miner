@@ -45,16 +45,18 @@ import com.example.spheresweeper.ui.theme.themeColors
 import kotlin.math.roundToInt
 
 /**
- * Statistics of finished games: a free-play section with one card per board size, sections of the
- * free games on hard boards per hardness and board size, a section of the "Esencja" games per board
- * size and sections of the "Esencja" games on hard boards per hardness (each shown only once such a
- * game is finished), a campaign section with
+ * Statistics of finished games: a free-play section with the cards of each board size, sections of
+ * the free games on hard boards per hardness and board size, a section of the "Esencja" games per
+ * board size and sections of the "Esencja" games on hard boards per hardness (each shown only once
+ * such a game is finished), a campaign section with
  * one card per branch (the trunk is a card of its own) and a section of frozen puzzles with one card
  * per board size. Only sizes and branches with at least one finished game get a card; a section
  * without any shows a short note, and with no games at all the screen shows a single empty-state
  * panel. Back, including the system back, calls [onBack].
- * A free size's best time also counts [bestTimes], the per-size records the menu shows, so both
- * screens show the same record ([GameStats.bestTimesMergedWith]).
+ * A free size has a card for boards with walls and one for boards without, and a card of every board
+ * while that one still counts games neither of them does ([GameStats.earlierGames]). The best time of
+ * the card of every plain board also counts [bestTimes], the per-size records kept before the cards of
+ * walls ([GameStats.bestTimesMergedWith]).
  */
 @Composable
 fun StatsScreen(stats: GameStats, bestTimes: Map<BoardSize, Long>, onBack: () -> Unit) {
@@ -91,15 +93,15 @@ fun StatsScreen(stats: GameStats, bestTimes: Map<BoardSize, Long>, onBack: () ->
                             val title = stringResource(
                                 R.string.stats_hard_section, freeName, stringResource(hardnessNameRes(level)),
                             )
-                            OptionalSizeSection(title) { stats.totals(it, level) }
+                            OptionalSizeSection(title, stats, essence = false, hardness = level)
                         }
                         val essenceName = stringResource(R.string.stats_essence_section)
-                        OptionalSizeSection(essenceName) { stats.essenceTotals(it) }
+                        OptionalSizeSection(essenceName, stats, essence = true, hardness = 0)
                         for (level in 1..BoardSize.HARD_LEVELS) {
                             val title = stringResource(
                                 R.string.stats_hard_section, essenceName, stringResource(hardnessNameRes(level)),
                             )
-                            OptionalSizeSection(title) { stats.essenceTotals(it, level) }
+                            OptionalSizeSection(title, stats, essence = true, hardness = level)
                         }
                         CampaignSection(stats)
                         Spacer(Modifier.height(20.dp))
@@ -170,48 +172,76 @@ private fun EmptyPanel() {
 @Composable
 private fun ColumnScope.FreeSection(stats: GameStats, bestTimes: Map<BoardSize, Long>) {
     StatsSectionTitle(stringResource(R.string.menu_free_play))
-    val colors = themeColors
     val best = stats.bestTimesMergedWith(bestTimes)
-    val sizes = BoardSize.values()
-    val played = sizes.indices.filter { stats.totals(sizes[it]).played > 0 }
-    if (played.isEmpty()) SectionEmptyNote()
-    for (index in played) {
-        val size = sizes[index]
-        TotalsCard(
-            name = stringResource(boardNameRes(size)),
-            accent = boardAccent(index, sizes.size, colors),
-            totals = stats.totals(size),
-            bestTimeMillis = best[size],
-        )
-        Spacer(Modifier.height(10.dp))
+    if (BoardSize.values().none { stats.totals(it).played > 0 }) {
+        SectionEmptyNote()
+        return
     }
+    Text(
+        text = stringResource(R.string.stats_record_rule),
+        style = MaterialTheme.typography.bodySmall,
+        color = themeColors.textMuted,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, bottom = 10.dp),
+    )
+    SizeCards(stats, essence = false, hardness = 0) { best[it] }
 }
 
 /**
- * Free games of one kind kept apart from the plain free games, one card per board size with the totals
- * [totalsOf] gives: the "Esencja" games, or the games on hard boards of one hardness, with or without
- * the autopilot. The section titled [title] shows only once such a game is finished, so a player who
- * never tried the mode or the hardness does not see it.
+ * Free games of one kind kept apart from the plain free games, the cards of each board size as in
+ * [SizeCards]: the "Esencja" games ([essence]), or the games on hard boards of one [hardness], with or
+ * without the autopilot. The section titled [title] shows only once such a game is finished, so a
+ * player who never tried the mode or the hardness does not see it.
  */
 @Composable
-private fun ColumnScope.OptionalSizeSection(title: String, totalsOf: (BoardSize) -> StatsTotals) {
+private fun ColumnScope.OptionalSizeSection(title: String, stats: GameStats, essence: Boolean, hardness: Int) {
+    if (BoardSize.values().none { stats.freeTotals(it, essence, hardness).played > 0 }) return
+    StatsSectionTitle(title)
+    SizeCards(stats, essence, hardness) { stats.freeTotals(it, essence, hardness).bestTimeMillis }
+    Spacer(Modifier.height(10.dp))
+}
+
+/**
+ * Cards of the free games of [essence] and [hardness], per board size with a finished game: boards with
+ * walls, boards without, and every board while that row still counts games neither of the others does
+ * ([GameStats.earlierGames]), with [allBoardsBest] as its best time.
+ */
+@Composable
+private fun ColumnScope.SizeCards(
+    stats: GameStats,
+    essence: Boolean,
+    hardness: Int,
+    allBoardsBest: (BoardSize) -> Long?,
+) {
     val colors = themeColors
     val sizes = BoardSize.values()
-    val played = sizes.indices.filter { totalsOf(sizes[it]).played > 0 }
-    if (played.isEmpty()) return
-    StatsSectionTitle(title)
-    for (index in played) {
+    for (index in sizes.indices) {
         val size = sizes[index]
-        val totals = totalsOf(size)
-        TotalsCard(
-            name = stringResource(boardNameRes(size)),
-            accent = boardAccent(index, sizes.size, colors),
-            totals = totals,
-            bestTimeMillis = totals.bestTimeMillis,
-        )
-        Spacer(Modifier.height(10.dp))
+        if (stats.freeTotals(size, essence, hardness).played == 0) continue
+        val sizeName = stringResource(boardNameRes(size))
+        val accent = boardAccent(index, sizes.size, colors)
+        for (walls in listOf(true, false)) {
+            val totals = stats.freeTotals(size, essence, hardness, walls)
+            if (totals.played == 0) continue
+            TotalsCard(
+                name = stringResource(if (walls) R.string.stats_with_walls else R.string.stats_without_walls, sizeName),
+                accent = accent,
+                totals = totals,
+                bestTimeMillis = totals.bestTimeMillis,
+            )
+            Spacer(Modifier.height(10.dp))
+        }
+        if (stats.earlierGames(size, essence, hardness) > 0) {
+            TotalsCard(
+                name = stringResource(R.string.stats_all_boards, sizeName),
+                accent = accent,
+                totals = stats.freeTotals(size, essence, hardness),
+                bestTimeMillis = allBoardsBest(size),
+            )
+            Spacer(Modifier.height(10.dp))
+        }
     }
-    Spacer(Modifier.height(10.dp))
 }
 
 @Composable
@@ -231,23 +261,38 @@ private fun ColumnScope.CampaignSection(stats: GameStats) {
     }
 }
 
-/** Frozen puzzles, one card per board size, apart from the free games of the same size. */
+/**
+ * Frozen puzzles, one card per board size, apart from the free games of the same size; the hard tier
+ * follows with cards of its own once it has a game.
+ */
 @Composable
 private fun ColumnScope.FrozenSection(stats: GameStats) {
-    StatsSectionTitle(stringResource(R.string.stats_frozen_section))
     val colors = themeColors
     val sizes = BoardSize.values()
-    val played = sizes.indices.filter { stats.frozenTotals(sizes[it]).played > 0 }
-    if (played.isEmpty()) SectionEmptyNote()
-    for (index in played) {
-        val size = sizes[index]
-        TotalsCard(
-            name = stringResource(boardNameRes(size)),
-            accent = boardAccent(index, sizes.size, colors),
-            totals = stats.frozenTotals(size),
-            bestTimeMillis = stats.frozenTotals(size).bestTimeMillis,
-        )
-        Spacer(Modifier.height(10.dp))
+    val frozenName = stringResource(R.string.stats_frozen_section)
+    for (hard in listOf(false, true)) {
+        val played = sizes.indices.filter { stats.frozenTotals(sizes[it], hard).played > 0 }
+        // The hard tier gets its own title, and only once it has a game.
+        if (hard && played.isEmpty()) continue
+        if (hard) {
+            Spacer(Modifier.height(10.dp))
+            StatsSectionTitle(
+                stringResource(R.string.stats_hard_section, frozenName, stringResource(R.string.frozen_tier_hard)),
+            )
+        } else {
+            StatsSectionTitle(frozenName)
+        }
+        if (played.isEmpty()) SectionEmptyNote()
+        for (index in played) {
+            val size = sizes[index]
+            TotalsCard(
+                name = stringResource(boardNameRes(size)),
+                accent = boardAccent(index, sizes.size, colors),
+                totals = stats.frozenTotals(size, hard),
+                bestTimeMillis = stats.frozenTotals(size, hard).bestTimeMillis,
+            )
+            Spacer(Modifier.height(10.dp))
+        }
     }
 }
 
@@ -279,8 +324,10 @@ private fun SectionEmptyNote() {
 /**
  * Totals of one board size or branch, sized for a phone width: the name with games and wins and the
  * win rate on the right, then best time, average winning time, current and best streak in a
- * two-by-two grid. [bestTimeMillis] is the best time to show, null for none. [accent] tints the card
- * the way the menu tints its board cards; the text stays in the theme's text colours.
+ * two-by-two grid. When some wins have no time for the records ([StatsTotals.untimedWins]), a line
+ * tells how many of the wins the times are taken over. [bestTimeMillis] is the best time to show, null
+ * for none. [accent] tints the card the way the menu tints its board cards; the text stays in the
+ * theme's text colours.
  */
 @Composable
 private fun TotalsCard(name: String, accent: Color, totals: StatsTotals, bestTimeMillis: Long?) {
@@ -306,6 +353,13 @@ private fun TotalsCard(name: String, accent: Color, totals: StatsTotals, bestTim
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textSecondary,
                 )
+                if (totals.timedWins < totals.wins) {
+                    Text(
+                        text = stringResource(R.string.stats_record_wins, totals.timedWins, totals.wins),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textMuted,
+                    )
+                }
             }
             Spacer(Modifier.width(8.dp))
             Text(

@@ -3,14 +3,18 @@ package com.example.spheresweeper.logic
 /**
  * Which games the statistics add up together: free games of one [BoardSize] and hardness, free games of
  * one size and hardness in the "Esencja" mode, levels of one campaign [Branch] or frozen puzzles of one
- * [BoardSize].
+ * [BoardSize]. The free rows come twice: once for every board ([FreeSize.walls] null) and once per
+ * boards with and without walls.
  */
 sealed class StatsKey {
     /**
      * Free games of [size] on boards of [hardness] ([FreeGameSpec.hardness]); each hardness is a row of
-     * its own, so hard boards never set the records of plain ones.
+     * its own, so hard boards never set the records of plain ones. [walls] null is the row of every
+     * board of the size and hardness, the row kept before boards with and without walls had rows of
+     * their own; true and false are those rows, whose best and average times count only unassisted wins
+     * ([GameRecord.unassisted]).
      */
-    data class FreeSize(val size: BoardSize, val hardness: Int = 0) : StatsKey() {
+    data class FreeSize(val size: BoardSize, val hardness: Int = 0, val walls: Boolean? = null) : StatsKey() {
         init {
             require(hardness in 0..BoardSize.HARD_LEVELS) { "hardness $hardness outside 0..${BoardSize.HARD_LEVELS}" }
         }
@@ -18,25 +22,34 @@ sealed class StatsKey {
 
     /**
      * Free games of [size] and [hardness] played with the autopilot of the "Esencja" mode; kept apart
-     * from [FreeSize].
+     * from [FreeSize]. [walls] as in [FreeSize].
      */
-    data class EssenceSize(val size: BoardSize, val hardness: Int = 0) : StatsKey() {
+    data class EssenceSize(val size: BoardSize, val hardness: Int = 0, val walls: Boolean? = null) : StatsKey() {
         init {
             require(hardness in 0..BoardSize.HARD_LEVELS) { "hardness $hardness outside 0..${BoardSize.HARD_LEVELS}" }
         }
     }
 
-    /** Levels of [branch]; [Branch.TRUNK] counts as a branch of its own. */
+    /**
+     * Levels of [branch]; [Branch.TRUNK] counts as a branch of its own. Its best and average times
+     * count only unassisted wins ([GameRecord.unassisted]).
+     */
     data class CampaignBranch(val branch: Branch) : StatsKey()
 
-    /** Frozen puzzles ([FrozenPuzzle]) of [size]; kept apart from the free games of the same size. */
-    data class FrozenSize(val size: BoardSize) : StatsKey()
+    /**
+     * Frozen puzzles ([FrozenPuzzle]) of [size]; kept apart from the free games of the same size. The
+     * hard tier ([hard], [FrozenSpec.hard]) has a row of its own.
+     */
+    data class FrozenSize(val size: BoardSize, val hard: Boolean = false) : StatsKey()
 }
 
 /** What a finished game was played on. */
 sealed class GameMode {
-    /** Statistics row the game counts in. */
+    /** Statistics row the game counts in; for a free game the row of every board of its size. */
     abstract val key: StatsKey
+
+    /** Every statistics row the game counts in: [key], and for a free game the row of its walls. */
+    open val keys: List<StatsKey> get() = listOf(key)
 
     /**
      * A free game of [size]. [seed] is the seed the board was built from, [rooms] the room count the
@@ -45,8 +58,8 @@ sealed class GameMode {
      * games stored without it were built with [FreeGameSpec.GENERATOR_ORIGINAL]. [essence] marks a game
      * of the "Esencja" mode, which counts in its own statistics row ([StatsKey.EssenceSize]).
      * [hardness] is [FreeGameSpec.hardness], with the same rules: above 0 exactly when [generator] is
-     * [FreeGameSpec.GENERATOR_HARD], and only on a size with [BoardSize.supportsHard]. Each hardness
-     * counts in a row of its own.
+     * a hard version ([FreeGameSpec.isHardGenerator]), and only on a size with [BoardSize.supportsHard].
+     * Each hardness counts in a row of its own.
      */
     data class Free(
         val size: BoardSize,
@@ -64,7 +77,7 @@ sealed class GameMode {
                 "unknown generator version $generator"
             }
             require(hardness in 0..BoardSize.HARD_LEVELS) { "hardness $hardness outside 0..${BoardSize.HARD_LEVELS}" }
-            require((hardness > 0) == (generator == FreeGameSpec.GENERATOR_HARD)) {
+            require((hardness > 0) == FreeGameSpec.isHardGenerator(generator)) {
                 "hardness $hardness does not go with generator version $generator"
             }
             require(hardness == 0 || size.supportsHard) { "$size has no hard boards" }
@@ -72,6 +85,16 @@ sealed class GameMode {
 
         override val key: StatsKey
             get() = if (essence) StatsKey.EssenceSize(size, hardness) else StatsKey.FreeSize(size, hardness)
+
+        /** Row of the boards with or without walls, as [walls], of the same mode, size and hardness. */
+        val wallsKey: StatsKey
+            get() = if (essence) {
+                StatsKey.EssenceSize(size, hardness, walls)
+            } else {
+                StatsKey.FreeSize(size, hardness, walls)
+            }
+
+        override val keys: List<StatsKey> get() = listOf(key, wallsKey)
     }
 
     /** A campaign level, by its [LevelSpec.id]; the id must name a level of [Campaign]. */
@@ -82,21 +105,37 @@ sealed class GameMode {
     }
 
     /**
-     * A frozen puzzle of [size]. [seed] and [walls] are those of its [FrozenSpec], from which
-     * [FrozenPuzzle.build] builds the same puzzle again.
+     * A frozen puzzle of [size]. [seed], [walls], [generation] and [hard] are those of its [FrozenSpec]
+     * ([spec]), from which [FrozenPuzzle.build] builds the same puzzle again, with the same rules; games
+     * stored without the generation were built with [FrozenSpec.GENERATION_ORIGINAL]. The hard tier
+     * counts in a row of its own.
      */
-    data class Frozen(val size: BoardSize, val seed: Long, val walls: Boolean) : GameMode() {
-        override val key: StatsKey get() = StatsKey.FrozenSize(size)
+    data class Frozen(
+        val size: BoardSize,
+        val seed: Long,
+        val walls: Boolean,
+        val generation: Int = FrozenSpec.GENERATION_ORIGINAL,
+        val hard: Boolean = false,
+    ) : GameMode() {
+        /** The spec of the puzzle; checks [generation] and [hard] on construction. */
+        val spec: FrozenSpec = FrozenSpec(size, seed, walls, generation, hard)
+
+        override val key: StatsKey get() = StatsKey.FrozenSize(size, hard)
+
+        companion object {
+            /** The mode of a puzzle of [spec]. */
+            fun of(spec: FrozenSpec): Frozen = Frozen(spec.size, spec.seed, spec.walls, spec.generation, spec.hard)
+        }
     }
 }
 
 /**
- * One finished game, won or lost; an abandoned game is not recorded. [finishedAt] is the wall-clock
- * time of the end in epoch milliseconds, [timeMillis] the time the game took, [livesLost] the mines
- * that went off ([MinesweeperBoard.detonatedCount]) and [hintsUsed] the hints the player took.
- * [timeMillis] is null for a game with no time of the player's own: an Essence game the autopilot
- * finished before the player made a move. Such a game counts as played (and as won) but never in a
- * best or average time.
+ * One finished game, won or lost; a game left after the player's first move counts as lost
+ * ([AbandonedGame]). [finishedAt] is the wall-clock time of the end in epoch milliseconds, [timeMillis]
+ * the time the game took, [livesLost] the mines that went off ([MinesweeperBoard.detonatedCount]) and
+ * [hintsUsed] the hints the player took. [timeMillis] is null for a game with no time of the player's
+ * own: an Essence game the autopilot finished before the player made a move. Such a game counts as
+ * played (and as won) but never in a best or average time.
  */
 data class GameRecord(
     val finishedAt: Long,
@@ -112,6 +151,31 @@ data class GameRecord(
         require(livesLost >= 0) { "negative lives lost $livesLost" }
         require(hintsUsed >= 0) { "negative hints used $hintsUsed" }
     }
+
+    /**
+     * True when the player took no hint and lost no life. Only such a win counts for the best and
+     * average times of the rows of boards with and without walls, of the campaign branches and of the
+     * frozen puzzles.
+     */
+    val unassisted: Boolean get() = livesLost == 0 && hintsUsed == 0
+}
+
+/**
+ * A game the player leaves before it ends: a restart, another game or another screen. Once the player
+ * has made a move, such a game counts as lost, so leaving never saves a record or a streak; before the
+ * first move leaving costs nothing.
+ */
+object AbandonedGame {
+    /**
+     * True when leaving a game counts it as lost: it is still in play ([inPlay]), the player has moved
+     * in it ([playerMoved]) and it is not recorded yet ([recorded]).
+     */
+    fun countsAsLoss(inPlay: Boolean, playerMoved: Boolean, recorded: Boolean): Boolean =
+        inPlay && playerMoved && !recorded
+
+    /** The lost game recorded for a game of [mode] left at [finishedAt] after [timeMillis]. */
+    fun record(mode: GameMode, finishedAt: Long, timeMillis: Long?, livesLost: Int, hintsUsed: Int): GameRecord =
+        GameRecord(finishedAt, mode, won = false, timeMillis = timeMillis, livesLost = livesLost, hintsUsed = hintsUsed)
 }
 
 /**
@@ -133,15 +197,16 @@ data class StatsTotals(
     val currentStreak: Int = 0,
     val bestStreak: Int = 0,
     /**
-     * Wins without a time ([GameRecord.timeMillis] null), part of [wins]. They count for [winRate] and
-     * the streaks, but not for [bestTimeMillis] or [averageWinMillis].
+     * Wins without a time ([GameRecord.timeMillis] null), part of [wins]; in the rows that time only
+     * unassisted wins ([GameRecord.unassisted]) also the wins with a hint or a lost life. They count for
+     * [winRate] and the streaks, but not for [bestTimeMillis] or [averageWinMillis].
      */
     val untimedWins: Int = 0,
 ) {
     /** Share of won games in 0..1, or null before the first game. */
     val winRate: Double? get() = if (played > 0) wins.toDouble() / played else null
 
-    /** Wins with a time, those [bestTimeMillis] and [averageWinMillis] are taken over. */
+    /** Wins with a time, those [bestTimeMillis] and [averageWinMillis] are taken over; see [untimedWins]. */
     val timedWins: Int get() = wins - untimedWins
 
     /** Mean time of the timed won games in milliseconds, or null before the first timed win. */
@@ -194,7 +259,17 @@ data class StatsTotals(
  * - [history]: the last [MAX_HISTORY] finished games, oldest first, for views of single games.
  * - totals per [StatsKey] ([totals]): every aggregate the statistics show. They are kept apart from
  *   [history] and only grow, so games played, wins, best time, average winning time and both streaks
- *   stay right after old games drop out of [history]. No aggregate is computed from [history].
+ *   stay right after old games drop out of [history]. No aggregate is computed from [history], except
+ *   the rows of boards with and without walls of statistics written before those rows existed.
+ *
+ * A free game counts twice: in the row of every board of its size, hardness and mode ([GameMode.key])
+ * and in the row of its walls ([GameMode.Free.wallsKey]). The row of every board keeps the rules it
+ * always had, so versions that know only it go on counting the same way. The rows of walls start
+ * empty, but when the [history] still holds every game of a row of every board, they are counted from
+ * those games (the first [add] stores them); otherwise the games before them stay counted only in the
+ * row of every board ([earlierGames]). Their best and average times, like those of the campaign
+ * branches and the frozen puzzles, count only unassisted wins ([GameRecord.unassisted]); the rows of
+ * every board count every win.
  *
  * [serialize] and [parse] turn the statistics into one String and back, for simple key-value storage.
  * Entries are separated by ";" and fields by ",". The first entry is the format version, `V,1`. Then:
@@ -203,7 +278,9 @@ data class StatsTotals(
  *   timed win), sum of winning times, current streak and best streak, and then the untimed wins
  *   ([StatsTotals.untimedWins]) only when there are any. The rows of hard boards
  *   ([StatsKey.FreeSize.hardness] above 0) are `T,FH,<BoardSize>,<hardness>` and
- *   `T,EH,<BoardSize>,<hardness>` followed by the same values;
+ *   `T,EH,<BoardSize>,<hardness>` followed by the same values. The rows of boards with and without
+ *   walls ([StatsKey.FreeSize.walls] not null), of any hardness, are `T,FW,<BoardSize>,<hardness>,<walls 1/0>`
+ *   and `T,EW,<BoardSize>,<hardness>,<walls 1/0>` followed by the same values;
  * - games, oldest first: `G,<finishedAt>,<won 1/0>,<timeMillis>,<livesLost>,<hintsUsed>`, followed by
  *   `F,<BoardSize>,<seed>,<rooms>,<walls 1/0>` for a free game, `E` and the same fields for a free game
  *   of the "Esencja" mode, `L,<level id>` for a campaign level or `Z,<BoardSize>,<seed>,<walls 1/0>` for
@@ -213,42 +290,75 @@ data class StatsTotals(
  *   above 0) its hardness after that, `F,<BoardSize>,<seed>,<rooms>,<walls 1/0>,<generator>,<hardness>`.
  * A version that does not know the tag `E` or `Z` skips those entries, so the modes never mix. Versions
  * from before hard boards skip their rows and games too: the totals have one field more and the games
- * one field more than such a version accepts. A game without a time ([GameRecord.timeMillis] null) has
+ * one field more than such a version accepts. Versions from before the rows of walls skip those rows
+ * (two fields more than a plain row) and keep counting the row of every board. A game without a time ([GameRecord.timeMillis] null) has
  * [NO_VALUE] as its time; versions from before such games skip it, and the totals row with untimed wins.
  */
 class GameStats private constructor(
     val history: List<GameRecord>,
     private val totalsByKey: Map<StatsKey, StatsTotals>,
 ) {
+    /**
+     * Rows of boards with and without walls counted from [history], for each row of every board that has
+     * neither of them stored and whose games are all still in [history]; see [splitFromHistory].
+     */
+    private val historySplit: Map<StatsKey, StatsTotals> by lazy { splitFromHistory(history, totalsByKey) }
+
     /** True before the first recorded game. */
     val isEmpty: Boolean get() = totalsByKey.values.none { it.played > 0 }
 
     /** Totals of [key]; [StatsTotals.EMPTY] when no game of it was recorded. */
-    fun totals(key: StatsKey): StatsTotals = totalsByKey[key] ?: StatsTotals.EMPTY
+    fun totals(key: StatsKey): StatsTotals = totalsByKey[key] ?: historySplit[key] ?: StatsTotals.EMPTY
 
-    /** Totals of the free games of [size] on boards of [hardness] ([FreeGameSpec.hardness]). */
-    fun totals(size: BoardSize, hardness: Int = 0): StatsTotals = totals(StatsKey.FreeSize(size, hardness))
+    /**
+     * Totals of the free games of [size] on boards of [hardness] ([FreeGameSpec.hardness]): of every
+     * board when [walls] is null, otherwise of the boards with ([walls] true) or without walls.
+     */
+    fun totals(size: BoardSize, hardness: Int = 0, walls: Boolean? = null): StatsTotals =
+        totals(StatsKey.FreeSize(size, hardness, walls))
 
-    /** Totals of the "Esencja" games of [size] on boards of [hardness]. */
-    fun essenceTotals(size: BoardSize, hardness: Int = 0): StatsTotals = totals(StatsKey.EssenceSize(size, hardness))
+    /** Totals of the "Esencja" games of [size] on boards of [hardness], [walls] as in [totals]. */
+    fun essenceTotals(size: BoardSize, hardness: Int = 0, walls: Boolean? = null): StatsTotals =
+        totals(StatsKey.EssenceSize(size, hardness, walls))
 
     /** [essenceTotals] when [essence], [totals] of the free games otherwise. */
-    fun freeTotals(size: BoardSize, essence: Boolean, hardness: Int = 0): StatsTotals =
-        if (essence) essenceTotals(size, hardness) else totals(size, hardness)
+    fun freeTotals(size: BoardSize, essence: Boolean, hardness: Int = 0, walls: Boolean? = null): StatsTotals =
+        if (essence) essenceTotals(size, hardness, walls) else totals(size, hardness, walls)
 
-    /** Games played over every key, for comparing two sets of statistics. */
-    val gamesPlayed: Long get() = totalsByKey.values.sumOf { it.played.toLong() }
+    /**
+     * Games of the row of every board of [size], [essence] and [hardness] that neither the row of boards
+     * with walls nor the one without counts: games from before those rows, which the history no longer
+     * holds. 0 when the rows of walls count every game.
+     */
+    fun earlierGames(size: BoardSize, essence: Boolean, hardness: Int = 0): Int {
+        val all = freeTotals(size, essence, hardness).played.toLong()
+        val split = freeTotals(size, essence, hardness, walls = true).played.toLong() +
+            freeTotals(size, essence, hardness, walls = false).played
+        return (all - split).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    /**
+     * Games played over every key, a free game once, for comparing two sets of statistics. The rows of
+     * boards with and without walls repeat games of the rows of every board and are left out.
+     */
+    val gamesPlayed: Long get() = totalsByKey.filterKeys { !isWallsRow(it) }.values.sumOf { it.played.toLong() }
 
     fun totals(branch: Branch): StatsTotals = totals(StatsKey.CampaignBranch(branch))
 
-    /** Totals of the frozen puzzles of [size]. */
-    fun frozenTotals(size: BoardSize): StatsTotals = totals(StatsKey.FrozenSize(size))
+    /** Totals of the frozen puzzles of [size], of the hard tier when [hard]. */
+    fun frozenTotals(size: BoardSize, hard: Boolean = false): StatsTotals = totals(StatsKey.FrozenSize(size, hard))
 
-    /** Statistics with [game] added at the end: its key's totals grow, and the oldest game beyond [MAX_HISTORY] drops out. */
+    /**
+     * Statistics with [game] added at the end: the totals of its keys ([GameMode.keys]) grow, and the
+     * oldest game beyond [MAX_HISTORY] drops out. Rows of walls counted from the history are stored
+     * first, before the history can drop the games they come from.
+     */
     fun add(game: GameRecord): GameStats {
-        val key = game.mode.key
         val updated = HashMap(totalsByKey)
-        updated[key] = totals(key).add(game.won, game.timeMillis)
+        updated.putAll(historySplit)
+        for (key in game.mode.keys) {
+            updated[key] = (updated[key] ?: StatsTotals.EMPTY).add(game.won, timeFor(key, game))
+        }
         val kept = if (history.size >= MAX_HISTORY) history.subList(history.size - MAX_HISTORY + 1, history.size) else history
         return GameStats(kept + game, updated)
     }
@@ -339,8 +449,11 @@ class GameStats private constructor(
         private const val CAMPAIGN_TAG = "C"
         private const val LEVEL_TAG = "L"
         private const val FROZEN_TAG = "Z"
+        private const val HARD_FROZEN_TAG = "ZH"
         private const val HARD_FREE_TAG = "FH"
         private const val HARD_ESSENCE_TAG = "EH"
+        private const val WALLS_FREE_TAG = "FW"
+        private const val WALLS_ESSENCE_TAG = "EW"
 
         val EMPTY = GameStats(emptyList(), emptyMap())
 
@@ -353,7 +466,9 @@ class GameStats private constructor(
          *   but no walls, a hardness [GameMode.Free] or [StatsKey.FreeSize] does not allow, totals of
          *   no games, or totals no sequence of games gives are skipped.
          * - When a key has totals twice, the last ones count.
-         * - A key with games in the history but no usable totals gets totals counted from those games.
+         * - A key with games in the history but no usable totals gets totals counted from those games;
+         *   the rows of boards with and without walls are counted from the history only as [totals]
+         *   tells.
          * - Beyond [MAX_HISTORY] games only the last ones are kept.
          */
         fun parse(text: String?): GameStats {
@@ -371,7 +486,7 @@ class GameStats private constructor(
             val keysWithoutTotals = history.map { it.mode.key }.filter { it !in totals }.toSet()
             for (key in keysWithoutTotals) {
                 totals[key] = history.filter { it.mode.key == key }
-                    .fold(StatsTotals.EMPTY) { t, game -> t.add(game.won, game.timeMillis) }
+                    .fold(StatsTotals.EMPTY) { t, game -> t.add(game.won, timeFor(key, game)) }
             }
             if (totals.isEmpty() && history.isEmpty()) return EMPTY
             val kept = if (history.size > MAX_HISTORY) history.subList(history.size - MAX_HISTORY, history.size).toList() else history
@@ -380,8 +495,13 @@ class GameStats private constructor(
 
         private fun parseTotals(fields: List<String>): Pair<StatsKey, StatsTotals>? {
             if (fields.size < 2) return null
-            // The kind and the name, and for the rows of hard boards their hardness.
-            val keySize = if (fields[1] == HARD_FREE_TAG || fields[1] == HARD_ESSENCE_TAG) 3 else 2
+            // The kind and the name, for the rows of hard boards their hardness, and for the rows of
+            // walls the hardness and the walls.
+            val keySize = when (fields[1]) {
+                HARD_FREE_TAG, HARD_ESSENCE_TAG -> 3
+                WALLS_FREE_TAG, WALLS_ESSENCE_TAG -> 4
+                else -> 2
+            }
             // Six values, and a seventh, the untimed wins, only when there are any.
             if (fields.size != 1 + keySize + 6 && fields.size != 1 + keySize + 7) return null
             val key = parseKey(fields.subList(1, 1 + keySize)) ?: return null
@@ -409,6 +529,7 @@ class GameStats private constructor(
                 ESSENCE_TAG -> sizeNamed(name)?.let { StatsKey.EssenceSize(it) }
                 CAMPAIGN_TAG -> Branch.values().firstOrNull { it.name == name }?.let { StatsKey.CampaignBranch(it) }
                 FROZEN_TAG -> sizeNamed(name)?.let { StatsKey.FrozenSize(it) }
+                HARD_FROZEN_TAG -> sizeNamed(name)?.let { StatsKey.FrozenSize(it, hard = true) }
                 HARD_FREE_TAG, HARD_ESSENCE_TAG -> {
                     val size = sizeNamed(name) ?: return null
                     val hardness = fields[2].toIntOrNull() ?: return null
@@ -419,8 +540,65 @@ class GameStats private constructor(
                         StatsKey.EssenceSize(size, hardness)
                     }
                 }
+                WALLS_FREE_TAG, WALLS_ESSENCE_TAG -> {
+                    val size = sizeNamed(name) ?: return null
+                    val hardness = fields[2].toIntOrNull() ?: return null
+                    if (hardness != 0 && !isHardness(size, hardness)) return null
+                    val walls = parseFlag(fields[3]) ?: return null
+                    if (fields[0] == WALLS_FREE_TAG) {
+                        StatsKey.FreeSize(size, hardness, walls)
+                    } else {
+                        StatsKey.EssenceSize(size, hardness, walls)
+                    }
+                }
                 else -> null
             }
+        }
+
+        /** True for a row of boards with or without walls ([StatsKey.FreeSize.walls] not null). */
+        private fun isWallsRow(key: StatsKey): Boolean = when (key) {
+            is StatsKey.FreeSize -> key.walls != null
+            is StatsKey.EssenceSize -> key.walls != null
+            else -> false
+        }
+
+        /**
+         * Time [game] adds to the totals of [key]: its own time, but none for a win with a hint or a lost
+         * life ([GameRecord.unassisted]) in the rows of walls, of the campaign branches and of the frozen
+         * puzzles, so such a win counts as won and in the streaks, but never in a best or average time.
+         * The rows of every board keep counting every win, as versions before 0.8.1 did.
+         */
+        private fun timeFor(key: StatsKey, game: GameRecord): Long? {
+            val unassistedOnly = isWallsRow(key) || key is StatsKey.CampaignBranch || key is StatsKey.FrozenSize
+            return if (unassistedOnly && !game.unassisted) null else game.timeMillis
+        }
+
+        /**
+         * Rows of boards with and without walls counted from [history] with [timeFor], for each row of
+         * every board in [totals] that has neither row of walls there and whose games [history] holds
+         * all of ([StatsTotals.played] of them). For statistics written before those rows existed, and
+         * for those an older version wrote again without them.
+         */
+        private fun splitFromHistory(history: List<GameRecord>, totals: Map<StatsKey, StatsTotals>): Map<StatsKey, StatsTotals> {
+            val result = HashMap<StatsKey, StatsTotals>()
+            val gamesByKey = history.filter { it.mode is GameMode.Free }.groupBy { it.mode.key }
+            for ((key, games) in gamesByKey) {
+                val all = totals[key] ?: continue
+                if (games.size != all.played) continue
+                if (totals.keys.any { isWallsRow(it) && allBoardsKeyOf(it) == key }) continue
+                for (game in games) {
+                    val wallsKey = (game.mode as GameMode.Free).wallsKey
+                    result[wallsKey] = (result[wallsKey] ?: StatsTotals.EMPTY).add(game.won, timeFor(wallsKey, game))
+                }
+            }
+            return result
+        }
+
+        /** Row of every board a row of walls belongs to; [key] itself for any other row. */
+        private fun allBoardsKeyOf(key: StatsKey): StatsKey = when (key) {
+            is StatsKey.FreeSize -> key.copy(walls = null)
+            is StatsKey.EssenceSize -> key.copy(walls = null)
+            else -> key
         }
 
         /** True when [hardness] is the level of a hard board ([FreeGameSpec.hardness]) [size] can have. */
@@ -443,7 +621,9 @@ class GameStats private constructor(
          * [mode] as the fields [serialize] writes for it: `F,<BoardSize>,<seed>,<rooms>,<walls 1/0>` for a
          * free game (`E` in place of `F` for a game of the "Esencja" mode), followed by `<generator>`
          * unless it is [FreeGameSpec.GENERATOR_ORIGINAL] and then by `<hardness>` for a hard board,
-         * `L,<level id>` for a campaign level, `Z,<BoardSize>,<seed>,<walls 1/0>` for a frozen puzzle. [GameSnapshot]
+         * `L,<level id>` for a campaign level, `Z,<BoardSize>,<seed>,<walls 1/0>` for a frozen puzzle,
+         * followed by `<generation>` unless it is [FrozenSpec.GENERATION_ORIGINAL] and then by `1` for
+         * the hard tier. [GameSnapshot]
          * stores its board the same way.
          */
         internal fun modeFields(mode: GameMode): List<Any> = when (mode) {
@@ -459,7 +639,16 @@ class GameStats private constructor(
                 }
             }
             is GameMode.Level -> listOf(LEVEL_TAG, mode.levelId)
-            is GameMode.Frozen -> listOf(FROZEN_TAG, mode.size.name, mode.seed, flag(mode.walls))
+            is GameMode.Frozen -> {
+                val head = listOf(FROZEN_TAG, mode.size.name, mode.seed, flag(mode.walls))
+                // The original generation writes no version field, so such puzzles read as before it
+                // existed; only the hard tier writes its flag.
+                when {
+                    mode.generation == FrozenSpec.GENERATION_ORIGINAL -> head
+                    !mode.hard -> head + mode.generation
+                    else -> head + mode.generation + flag(true)
+                }
+            }
         }
 
         /**
@@ -467,7 +656,10 @@ class GameStats private constructor(
          * board size or level id, a field that is not a number, a negative room count or rooms without
          * walls, an unknown generator version, or a hardness that does not go with the version and size
          * (see [GameMode.Free.hardness]). A free game without the version field gets
-         * [FreeGameSpec.GENERATOR_ORIGINAL], one without the hardness field hardness 0. Never throws.
+         * [FreeGameSpec.GENERATOR_ORIGINAL], one without the hardness field hardness 0. A frozen puzzle
+         * without the generation field gets [FrozenSpec.GENERATION_ORIGINAL]; an unknown generation, a
+         * tier flag other than 1 or a hard tier before [FrozenSpec.GENERATION_TIERS] gives null. Never
+         * throws.
          */
         internal fun parseMode(fields: List<String>): GameMode? {
             return when (fields.firstOrNull()) {
@@ -489,7 +681,7 @@ class GameStats private constructor(
                     } else {
                         0
                     }
-                    if ((hardness > 0) != (generator == FreeGameSpec.GENERATOR_HARD)) return null
+                    if ((hardness > 0) != FreeGameSpec.isHardGenerator(generator)) return null
                     val essence = fields[0] == ESSENCE_TAG
                     GameMode.Free(size, seed, rooms, walls, generator, essence = essence, hardness = hardness)
                 }
@@ -498,11 +690,20 @@ class GameStats private constructor(
                     GameMode.Level(fields[1])
                 }
                 FROZEN_TAG -> {
-                    if (fields.size != 4) return null
+                    if (fields.size !in 4..6) return null
                     val size = sizeNamed(fields[1]) ?: return null
                     val seed = fields[2].toLongOrNull() ?: return null
                     val walls = parseFlag(fields[3]) ?: return null
-                    GameMode.Frozen(size, seed, walls)
+                    val generation = if (fields.size >= 5) {
+                        fields[4].toIntOrNull() ?: return null
+                    } else {
+                        FrozenSpec.GENERATION_ORIGINAL
+                    }
+                    if (generation !in FrozenSpec.GENERATION_ORIGINAL..FrozenSpec.LATEST_GENERATION) return null
+                    // Only the hard tier writes its flag, always as 1, and only from GENERATION_TIERS on.
+                    val hard = fields.size == 6
+                    if (hard && (parseFlag(fields[5]) != true || generation < FrozenSpec.GENERATION_TIERS)) return null
+                    GameMode.Frozen(size, seed, walls, generation, hard)
                 }
                 else -> null
             }
@@ -520,30 +721,42 @@ class GameStats private constructor(
             else -> null
         }
 
-        /** Kind and name of [key] in a totals entry, and the hardness for the row of hard boards. */
+        /**
+         * Kind and name of [key] in a totals entry, the hardness for the row of hard boards, and the
+         * hardness and walls for a row of walls.
+         */
         private fun keyFields(key: StatsKey): List<Any> = when (key) {
-            is StatsKey.FreeSize -> if (key.hardness == 0) {
-                listOf(FREE_TAG, key.size.name)
-            } else {
-                listOf(HARD_FREE_TAG, key.size.name, key.hardness)
+            is StatsKey.FreeSize -> when {
+                key.walls != null -> listOf(WALLS_FREE_TAG, key.size.name, key.hardness, flag(key.walls))
+                key.hardness == 0 -> listOf(FREE_TAG, key.size.name)
+                else -> listOf(HARD_FREE_TAG, key.size.name, key.hardness)
             }
-            is StatsKey.EssenceSize -> if (key.hardness == 0) {
-                listOf(ESSENCE_TAG, key.size.name)
-            } else {
-                listOf(HARD_ESSENCE_TAG, key.size.name, key.hardness)
+            is StatsKey.EssenceSize -> when {
+                key.walls != null -> listOf(WALLS_ESSENCE_TAG, key.size.name, key.hardness, flag(key.walls))
+                key.hardness == 0 -> listOf(ESSENCE_TAG, key.size.name)
+                else -> listOf(HARD_ESSENCE_TAG, key.size.name, key.hardness)
             }
             is StatsKey.CampaignBranch -> listOf(CAMPAIGN_TAG, key.branch.name)
-            is StatsKey.FrozenSize -> listOf(FROZEN_TAG, key.size.name)
+            is StatsKey.FrozenSize -> listOf(if (key.hard) HARD_FROZEN_TAG else FROZEN_TAG, key.size.name)
         }
 
         /**
          * Free sizes first, then campaign branches, then frozen sizes, then the "Esencja" sizes, then
-         * the hard free sizes and the hard "Esencja" sizes by hardness, each in enum order, so
-         * [serialize] is stable.
+         * the hard free sizes and the hard "Esencja" sizes by hardness, then the rows of walls (free
+         * before "Esencja", by hardness, with walls before without), each in enum order, so [serialize]
+         * is stable.
          */
         private fun keyOrder(key: StatsKey): Int {
             val sizes = BoardSize.values().size
             val plain = 3 * sizes + Branch.values().size
+            val levels = BoardSize.HARD_LEVELS + 1
+            val wallsRows = plain + 2 * BoardSize.HARD_LEVELS * sizes
+            fun wallsOrder(essence: Boolean, hardness: Int, walls: Boolean, size: BoardSize): Int =
+                wallsRows + (((if (essence) levels else 0) + hardness) * 2 + (if (walls) 0 else 1)) * sizes + size.ordinal
+            if (key is StatsKey.FreeSize && key.walls != null) return wallsOrder(false, key.hardness, key.walls, key.size)
+            if (key is StatsKey.EssenceSize && key.walls != null) return wallsOrder(true, key.hardness, key.walls, key.size)
+            // The hard frozen sizes come last, after every row of walls.
+            if (key is StatsKey.FrozenSize && key.hard) return wallsRows + 4 * levels * sizes + key.size.ordinal
             return when (key) {
                 is StatsKey.FreeSize ->
                     if (key.hardness == 0) key.size.ordinal else plain + (key.hardness - 1) * sizes + key.size.ordinal

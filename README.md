@@ -66,7 +66,7 @@ Dotknięcie działa tylko na polach z przodu kuli. Ruch palca dłuższy niż pr�
 
 Licznik u góry pokazuje liczbę min minus liczbę flag i trafionych min. Zegar startuje przy Twoim pierwszym ruchu: odkryciu, fladze, akordzie albo podpowiedzi.
 Cyfry obracają się razem z widokiem: ich podstawa leży zawsze na boku pola, który na ekranie jest najbardziej poziomy.
-Gra zapisuje najlepszy czas dla każdego rozmiaru planszy.
+Gra zapisuje czasy i statystyki osobno dla trybów, poziomów trudności i rozmiarów planszy opisanych niżej.
 
 ## Pomoc w grze
 
@@ -74,10 +74,17 @@ Ekran „Jak grać” w menu opisuje cel gry, każdy typ pola z rysunkiem oraz z
 Karty typów pól nie otwierają się same: przycisk „?” w czasie gry otwiera po kolei karty wszystkich typów pól bieżącej planszy, z tym samym rysunkiem i opisem co ekran „Jak grać”.
 Gdy karta jest otwarta, zegar stoi, a kula nie przyjmuje ruchów. Na planszy z samymi liczbami i flagami przycisku nie ma.
 
+## Menu
+
+Ekran główny ma przycisk „Zagraj ponownie”, który uruchamia ostatnio wybrany tryb z jego ostatnimi ustawieniami.
+Niżej są kafelki pięciu trybów: Kampania, Gra losowa, Zastygła kula, Zombi — Pogoń i Mecz.
+Każdy kafelek otwiera osobny ekran wyboru zasad i planszy. Dolny pasek prowadzi do Statystyk, ekranu „Jak grać” i Ustawień.
+Ustawienia mają własny ekran. Zmienisz tam sterowanie, wibracje i motyw.
+
 ## Esencja
 
-Esencja to wolna gra z autopilotem. Po instalacji autopilot jest wyłączony.
-Przełącznik w menu, pod listą plansz, ustala, czy nowa gra startuje z autopilotem.
+Esencja to Gra losowa z autopilotem. Po instalacji autopilot jest wyłączony.
+Przełącznik na ekranie Gry losowej ustala, czy nowa gra startuje z autopilotem.
 W trakcie gry przełączasz go przyciskiem z błyskawicą: w pionie pod przyciskiem menu, w poziomie obok przycisku podpowiedzi.
 Wyłączony autopilot nie robi już żadnego ruchu. Włączony od razu działa wokół Twojego ostatniego ruchu.
 Gra zapamiętuje ostatni wybór, z menu albo z gry.
@@ -93,32 +100,43 @@ Krok prowadzi na sąsiednie pole tak, jak widzisz to na kuli (`BoardLayout.links
 Liczba, która rozstrzyga ruch, może leżeć dalej, a zero może się rozlać poza zasięg jak przy każdym odkryciu.
 Ruchy autopilota mogą umożliwić kolejne. Autopilot robi je od razu, ale wciąż tylko w zasięgu liczonym od Twojego ostatniego ruchu.
 Pola, które zmienił, przez chwilę świecą.
+Stuknij odkryte pole, aby przenieść tam autopilota i od razu uruchomić go w nowym zasięgu. Pole przez chwilę świeci.
+W trybie flagi przez przytrzymanie stuknięcie, które może zrobić akord, najpierw robi akord. Stuknięcie pola dalekiego zasięgu nadal steruje jego podświetleniem.
+Autopilot przenosi się tylko wtedy, gdy stuknięcie nie ma żadnego z tych działań. Samo przeniesienie nie jest ruchem i nie uruchamia zegara, jeśli autopilot niczego nie zmieni.
 Tobie zostają ruchy dalej od Ciebie i te, które wymagają dwóch liczb albo licznika min.
 Twoją flagę autopilot bierze pod uwagę tylko wtedy, gdy odkryte liczby i licznik min jej dowodzą. Błędna flaga nigdy nie prowadzi go na minę.
 
-Gra, która startuje z włączonym autopilotem, dostaje zwykłą planszę wolnej gry wybraną z kilku losowań.
+Gra, która startuje z włączonym autopilotem, dostaje zwykłą planszę Gry losowej wybraną z kilku losowań.
 Gra wybiera tę, która zostawia Ci najwięcej ruchów niewynikających z jednej liczby, i szuka najwyżej około 0,3 s.
 Na planszy Tiny autopilot rozwiązuje prawie każdą planszę sam, więc Esencja jej nie oferuje.
 
 Gra, w której autopilot był włączony choć przez chwilę, trafia do osobnych rekordów i osobnego działu statystyk Esencji.
-Gra z autopilotem wyłączonym od początku do końca liczy się jak zwykła wolna gra.
+Gra z autopilotem wyłączonym od początku do końca liczy się jak zwykła Gra losowa.
 Jeśli autopilot wygra przed pierwszym ruchem gracza, gra liczy się jako rozegrana i wygrana, ale nie ma czasu.
 Autopilot i wybór planszy leżą w `logic/Autopilot.kt` i `logic/EssenceGame.kt`.
 
 ## Trudne plansze
 
-Nad listą plansz wolnej gry wybierasz plansze: Zwykłe, Trudne albo Bardzo trudne. Gra zapamiętuje wybór.
-Trudna plansza nadal rozwiązuje się bez zgadywania, ale częściej wymaga połączenia dwóch liczb albo licznika min.
-Wybór działa w zwykłej wolnej grze i w Esencji, na każdym rozmiarze oprócz Tiny. Zastygła kula, Pogoń i gra dla dwóch graczy zawsze mają zwykłe plansze.
+Nad listą plansz Gry losowej wybierasz poziom: Zwykłe, Wymagające, Trudne albo Bardzo trudne. Gra zapamiętuje wybór.
+Każdą planszę rozwiążesz bez zgadywania. Im wyższy poziom, tym częściej trzeba połączyć dwie liczby albo użyć licznika min.
+Bardzo trudne plansze wymagają też głębszego rozumowania, które łączy co najmniej trzy liczby.
+Wybór działa w Grze losowej i w Esencji, na każdym rozmiarze oprócz Maleńkiej. Zastygła kula, Pogoń i Mecz mają własne zasady trudności.
 
-Generator najpierw układa zwykłą planszę bez zgadywania. Potem przesuwa pojedyncze miny o najwyżej dwa pola i zostawia ruch, gdy plansza wciąż rozwiązuje się z tego samego startu, a solver potrzebuje co najmniej tylu kroków rozumowania (użyć dwóch liczb naraz albo licznika min).
-Przesunięta mina zostaje w swoim pokoju, a otwarcie startu nie maleje. Szukanie kończy się po osiągnięciu celu albo po limicie prób.
-Cele i limity per rozmiar leżą w `GameConstants.kt` (`hardRoomReasoning`, `hardOpenReasoning`, `hardMaxProposals`). Bardzo trudne celują w pełną wartość, Trudne w dwie trzecie. Poziom 1 (jedna trzecia) istnieje w kodzie bez pozycji w menu.
-Trudna plansza ma wersję generatora 3 (`FreeGameSpec.GENERATOR_HARD`) i zapisuje poziom, więc wznowiona po zamknięciu aplikacji gra wraca na tę samą planszę.
+Generator v4 najpierw układa zwykłą planszę bez zgadywania. Potem przesuwa pojedyncze miny o najwyżej dwa pola i zostawia zmianę tylko wtedy, gdy planszę nadal da się rozwiązać z tego samego startu.
+Otwarcie trudniejszej planszy nigdy nie jest większe niż otwarcie zwykłej planszy, z której powstała. Generator pilnuje też dolnej granicy otwarcia.
+Plansze z pokojami mają własne osiągalne cele rozumowania. Przesuwana mina zostaje w swoim pokoju.
+Cele, cele głębokiego rozumowania i limity prób zależą od rozmiaru i leżą w `GameConstants.kt`.
+Generator zapisuje swoją wersję i poziom trudności. Stare zapisy oraz zapisane ziarna nadal odtwarzają te same plansze, także z generatora v3.
 
 Każdy poziom ma osobne rekordy i osobne działy statystyk, także w Esencji. Rekordy zwykłych plansz się nie zmieniają.
 Czasy z menu (`best_time_*`) i ich synchronizacja ze statystykami dotyczą tylko zwykłych plansz bez autopilota.
 Wersje sprzed trudnych plansz pomijają ich wpisy w statystykach i w kopii zapasowej.
+
+## Statystyki i rekordy
+
+Po pierwszym ruchu wyjście z Gry losowej, Esencji, Zastygłej kuli, kampanii lub Pogoni oraz rozpoczęcie jej od nowa wymagają potwierdzenia. Taka przerwana gra liczy się jako przegrana.
+Wiersze Gry losowej i Esencji dla plansz ze ścianami i bez ścian oraz rekordy Zastygłej kuli liczą czas tylko z wygranych bez podpowiedzi i bez utraty życia.
+Gra losowa i Esencja mają osobne wiersze dla plansz ze ścianami i bez ścian. Starsze wyniki, których nie da się rozdzielić, pozostają w wierszu „wszystkie plansze” i liczą czas według starszych zasad.
 
 ## Rozmiary planszy
 
@@ -142,53 +160,55 @@ Wszystkie te liczby zmienisz w jednym miejscu: `app/src/main/java/com/example/sp
 
 ## Kampania
 
-Kampania to drzewko 150 stałych poziomów. Każdy poziom ma zawsze tę samą planszę, więc możesz go powtarzać i poprawiać wynik.
+Kampania v2 to drzewko 150 stałych poziomów. Każdy poziom ma zawsze tę samą planszę, więc możesz go powtarzać i poprawiać wynik.
 
 1. Pień „Początek” ma 10 poziomów na małych planszach, bez ścian i pól specjalnych.
-2. Po ukończeniu całego pnia otwiera się pięć gałęzi po 20 poziomów: „Ściany”, „Daleki zasięg”, „Linie”, „Przeskoki” i „Kłódki”.
-   Każda z nich uczy jednej mechaniki. „Przeskoki” mają od 1 do 4 par przeskoków, a „Kłódki” od 1 do 6 kłódek.
+2. Po ukończeniu całego pnia otwiera się pięć gałęzi po 20 poziomów: „Ściany”, „Daleki zasięg”, „Linie”, „Przeskoki” i „Pokoje i kłódki”.
+   Każdy poziom gałęzi wymaga użycia jej mechaniki, a cel rozumowania rośnie wzdłuż gałęzi.
 3. Gałąź „Mieszane” (20 poziomów) łączy ściany, pola dalekiego zasięgu i pola liniowe. Otwiera się, gdy ukończysz co najmniej 10 poziomów w każdej z tych trzech gałęzi.
 4. Gałąź „Wyspy” (20 poziomów) ma od 2 do 4 wysp połączonych przeskokami i do 2 dodatkowych par przeskoków. Otwiera się, gdy ukończysz co najmniej 10 poziomów gałęzi „Przeskoki”.
-5. W gałęziach „Linie”, „Kłódki” i „Mieszane” ściany dzielą planszę na pokoje. Pokoje łączą przejścia szerokie na jedną krawędź pola.
-   Pola liniowe i kłódki stoją przy przejściach do następnego pokoju.
+5. Gałąź „Pokoje i kłódki” najpierw wprowadza same pokoje. Pierwszych 5 poziomów nie ma kłódek. Od poziomu 6 kłódki stoją przy wyjściach do kolejnych pokoi.
 6. W każdej gałęzi kolejny poziom otwiera się po ukończeniu poprzedniego. Ukończony poziom zostaje otwarty.
 
-Mapa pokazuje gałęzie w kolejności: „Ściany”, „Daleki zasięg”, „Linie”, „Przeskoki”, „Kłódki”, „Mieszane”, „Wyspy”.
+Mapa pokazuje gałęzie w kolejności: „Ściany”, „Daleki zasięg”, „Linie”, „Przeskoki”, „Pokoje i kłódki”, „Mieszane”, „Wyspy”.
 Najpierw stoją gałęzie otwierane przez pień, potem te, które otwiera postęp w innych gałęziach.
 
-Za poziom dostajesz do 3 gwiazdek: 1 za wygraną, 1 za grę bez utraty życia i 1 za grę bez podpowiedzi.
+Za poziom dostajesz do 3 gwiazdek: 1 za wygraną, 1 za wygraną bez utraty życia i bez podpowiedzi oraz 1 za wygraną w czasie do limitu poziomu.
+Limit czasu widać przy poziomie.
 Gra zapamiętuje najlepszy wynik każdego poziomu, a słabsza powtórka go nie obniża.
+Postęp ze starszej wersji zachowuje ukończone poziomy. Każdy z nich ma po aktualizacji jedną gwiazdkę.
 Mapa pokazuje gwiazdki pod każdym poziomem. Pulsująca poświata wskazuje w każdej gałęzi następny poziom do zagrania.
 Parametry poziomów zmienisz w tabeli `Campaign.TUNING` w pliku `app/src/main/java/com/example/spheresweeper/logic/Campaign.kt`.
 
 ## Zastygła kula
 
-Zastygła kula to łamigłówka w stylu Hexcells i Tametsi. Wybierzesz ją w menu, w sekcji „Łamigłówka”.
+Zastygła kula to łamigłówka w stylu Hexcells i Tametsi. Ma poziom Zwykły i Trudny.
 
 1. Od startu widzisz wszystkie liczby, jakie dostaniesz. Żadna nowa liczba się nie pojawi.
 2. Każde zakryte pole wskazujesz flagą jako minę albo odkrywasz jako pole bezpieczne.
 3. Odkryte pole pokazuje kreskę zamiast liczby i niczego nie odkrywa wokół siebie. Pole z liczbą 0 nie ma kreski.
-4. Trafiona mina zabiera życie jak w wolnej grze. Wygrywasz, gdy odkryjesz wszystkie bezpieczne pola.
+4. Trafiona mina zabiera życie jak w Grze losowej. Wygrywasz, gdy odkryjesz wszystkie bezpieczne pola.
 
-Plansza ma rozmiar, miny, życia, podpowiedzi, pola dalekiego zasięgu, pola liniowe i przeskoki jak wolna gra.
-Ściany zależą od tego samego przełącznika co w wolnej grze. Zastygła kula nie ma pokoi, kłódek ani oceanu.
+Plansza ma rozmiar, miny, życia, podpowiedzi, pola dalekiego zasięgu, pola liniowe i przeskoki jak Gra losowa.
+Ściany zależą od tego samego przełącznika co w Grze losowej. Zastygła kula nie ma pokoi, kłódek ani oceanu.
 
 Generator najpierw buduje planszę bez zgadywania i pokazuje liczby wszystkich bezpiecznych pól.
 Potem ukrywa liczby w losowej kolejności, dopóki solwer (program, który rozwiązuje planszę tymi samymi regułami co gracz) wciąż rozwiązuje całą kulę z pozostałych liczb i licznika min.
-Każda liczba, która zostaje, jest potrzebna: bez niej solwer by utknął. Zostaje zwykle od 34 do 40% liczb.
+Każda liczba, która zostaje, jest potrzebna. Bez niej solwer by utknął.
+Najmniejsza Zwykła łamigłówka zawsze wymaga co najmniej jednego kroku, który łączy dwie liczby. Trudne łamigłówki wymagają też łączenia co najmniej trzech liczb, a większe plansze mają wyższe cele takiego rozumowania.
 
-Zastygła kula ma własne statystyki i rekordy dla każdego rozmiaru. Nie mieszają się z wolną grą.
+Zastygła kula ma własne statystyki i rekordy dla każdego rozmiaru. Trudne łamigłówki mają osobne wpisy.
 Kod generatora leży w pliku `app/src/main/java/com/example/spheresweeper/logic/FrozenPuzzle.kt`.
 
 ## Zombi — Pogoń
 
-Pogoń to wolna gra, w której horda zombi zjada odkryte pola. Wybierzesz ją w menu, w sekcji „Pogoń”, razem z rozmiarem planszy.
+Pogoń to Gra losowa, w której horda zombi zjada odkryte pola. Wybierzesz ją na ekranie „Zombi — Pogoń” razem z rozmiarem planszy.
 
-1. Horda rusza z pola startowego 15 s po Twoim pierwszym ruchu (stała `ZombieTrail.START_DELAY_MILLIS`).
+1. Horda rusza z pola startowego po Twoim pierwszym ruchu: po 2 s na planszy maleńkiej, 4 s na małej, 6 s na średniej, 10 s na dużej, 14 s na ogromnej i 15 s na większych (`ZombieTrail.startDelayFor`).
 2. Zjada odkryte pola jedno po drugim, wszerz od pola startowego. Ściany ją zatrzymują, przeskoki przenoszą.
-3. Zero zjada najszybciej, liczbę wolniej, a barykadę najwolniej. Barykadą jest liczba, przy której wszystkie miny oznaczają trafione miny lub flagi wynikające z widocznych liczb i licznika min. Błędna flaga ani trafna flaga postawiona na chybił trafił nie spowalnia hordy.
+3. Zero kosztuje hordę 0,5 jednostki ruchu, zwykła liczba 1, a barykada 1,5. Barykadą jest liczba, przy której wszystkie miny oznaczają trafione miny lub flagi wynikające z widocznych liczb albo licznika min. Błędna flaga ani trafna flaga postawiona na chybił trafił nie spowalnia hordy.
 4. Zakrytych pól nie zjada. Gdy nie ma już czego jeść, powoli przechodzi przez zakryte pola obok siebie.
-5. Przegrywasz, gdy horda zje ostatnie odkryte pole, przy którym coś jeszcze możesz zrobić. Wygrywasz jak w wolnej grze.
+5. Przegrywasz, gdy horda zje ostatnie odkryte pole, przy którym coś jeszcze możesz zrobić. Wygrywasz jak w Grze losowej.
 6. Każda podpowiedź przyspiesza hordę.
 
 Horda niczego na planszy nie zmienia: zjedzone pole zachowuje liczbę i wciąż możesz na nim grać.
@@ -196,8 +216,8 @@ Zjedzone pola mają zielonkawy odcień. Gdy czoło hordy jest po drugiej stronie
 Pasek pod przyciskiem menu (w poziomie: u góry, między kolumnami przycisków) pokazuje, ile sekund przewagi Ci zostało, jeśli nic nie odkryjesz.
 
 Każdy rozmiar ma własny poziom od 1 do 10. Pierwsza gra ma poziom 3.
-Wygrana podnosi poziom o jeden, przegrana go obniża. Po pierwszym ruchu wyjście z gry, jej restart albo zamknięcie aplikacji przez system liczy się jako przegrana.
-Prędkość hordy zależy od poziomu i od Twojego tempa: mediany z ostatnich 10 wygranych wolnych gier tego rozmiaru, bez gier Esencji (`ZombiePace`).
+Wygrana podnosi poziom o jeden, przegrana go obniża. Po pierwszym ruchu wyjście z gry lub jej restart liczy się jako przegrana.
+Prędkość hordy zależy od poziomu i od Twojego tempa: mediany z ostatnich 10 wygranych zwykłych Gier losowych tego rozmiaru, bez Esencji i trudniejszych plansz (`ZombiePace`). Mnożnik rośnie od 0,40 na poziomie 1 do około 1,15 na poziomie 10, coraz mniejszymi krokami.
 Pogoń nie trafia do statystyk ani rekordów czasu. Jej poziomy trafiają do kopii wyników w pliku.
 
 Horda biegnie na zegarze gry. Stoi przed pierwszym ruchem, gdy aplikacja jest w tle i gdy otwarte są karty typów pól.
@@ -207,13 +227,13 @@ Kod hordy i poziomów leży w plikach `logic/ZombieTrail.kt` i `logic/ZombieProg
 ## Gra przerwana przez system
 
 Gdy system zamknie aplikację w tle, gra wraca przy następnym starcie tam, gdzie ją zostawiłeś.
-Dotyczy to wolnej gry, Esencji (razem z ruchami autopilota), Zastygłej kuli, poziomów kampanii i gry dla dwóch graczy.
-Po aktualizacji wraca też zwykła wolna gra, poziom kampanii lub gra dla dwóch graczy przerwana w wersji 0.7.3.
-Pogoń nie wraca: horda biegnie na zegarze, którego zapis nie odtworzy wiernie. Jeśli gracz wykonał już pierwszy ruch, taka przerwana gra liczy się jako przegrana.
+Dotyczy to Gry losowej, Esencji razem z ruchami autopilota, Zastygłej kuli, Pogoni, poziomów kampanii i Meczu.
+Po aktualizacji wraca też zwykła Gra losowa, poziom kampanii lub Mecz przerwany w wersji 0.7.3.
+Pogoń zapisuje stan hordy i wraca przy następnym uruchomieniu. Jeśli zapisu nie da się odtworzyć, gra pokazuje komunikat, niczego nie liczy i nie zmienia poziomu Pogoni.
 
 ## Motywy
 
-Wygląd gry zmienisz w menu, w sekcji „Ustawienia”, w części „Motyw”.
+Wygląd gry zmienisz na ekranie „Ustawienia”, w części „Motyw”.
 Wybór działa od razu, a gra go zapamiętuje.
 Każdy motyw ma własne kolory kuli i ekranów oraz tło. Motywy pastelowe mają też szeryfową czcionkę.
 

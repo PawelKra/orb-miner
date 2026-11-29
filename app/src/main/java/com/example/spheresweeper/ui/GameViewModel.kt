@@ -16,6 +16,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.lifecycle.AndroidViewModel
 import com.example.spheresweeper.data.GamePreferences
+import com.example.spheresweeper.logic.AbandonedGame
 import com.example.spheresweeper.logic.Autopilot
 import com.example.spheresweeper.logic.BoardFeature
 import com.example.spheresweeper.logic.BoardFeatures
@@ -34,6 +35,7 @@ import com.example.spheresweeper.logic.GameSnapshot
 import com.example.spheresweeper.logic.GameStats
 import com.example.spheresweeper.logic.GameStatus
 import com.example.spheresweeper.logic.HintPicker
+import com.example.spheresweeper.logic.LastGame
 import com.example.spheresweeper.logic.LevelSpec
 import com.example.spheresweeper.logic.MatchAction
 import com.example.spheresweeper.logic.MatchEngine
@@ -51,6 +53,7 @@ import com.example.spheresweeper.logic.SnapshotAction
 import com.example.spheresweeper.logic.SnapshotMatch
 import com.example.spheresweeper.logic.SnapshotMove
 import com.example.spheresweeper.logic.SnapshotView
+import com.example.spheresweeper.logic.SnapshotZombie
 import com.example.spheresweeper.logic.SphereGeometry
 import com.example.spheresweeper.logic.ZombiePace
 import com.example.spheresweeper.logic.ZombieProgress
@@ -76,7 +79,11 @@ import kotlin.math.acos
 import kotlin.math.pow
 import kotlin.math.sqrt
 
-enum class Screen { MENU, CAMPAIGN, GAME, HOW_TO, STATS }
+/**
+ * Screens of the app. [MENU] is the home screen; [FREE_PLAY], [FROZEN], [ZOMBIE] and [MATCH] hold the
+ * options and start actions of one mode each, [SETTINGS] the settings, the theme and the results backup.
+ */
+enum class Screen { MENU, CAMPAIGN, GAME, HOW_TO, STATS, FREE_PLAY, FROZEN, ZOMBIE, MATCH, SETTINGS }
 
 /**
  * What the current game is played on: a free game on a [BoardSize], a fixed campaign level or a
@@ -107,8 +114,9 @@ sealed class GameConfig {
     /**
      * Frozen puzzle ("Zastygła kula") of [size]: a new puzzle of [FrozenPuzzle] on every start, with
      * the lives and hints of the size. Every number is shown from the start and no new one appears.
+     * [hard] picks the hard tier ([FrozenSpec.hard]), whose puzzles need three or more numbers together.
      */
-    data class Frozen(val size: BoardSize) : GameConfig() {
+    data class Frozen(val size: BoardSize, val hard: Boolean = false) : GameConfig() {
         override val frequency: Int get() = size.frequency
         override val mines: Int get() = size.expectedMines
         override val lives: Int get() = size.lives
@@ -172,7 +180,10 @@ sealed class GameConfig {
 /** Outcome of an export or import of results through a file; see [GameViewModel.backupResult]. */
 enum class BackupResult { EXPORTED, EXPORT_FAILED, IMPORTED, IMPORT_FAILED, IMPORT_INVALID }
 
-/** Score change [points] of the move [id] of a war, made by [player]; see [GameViewModel.matchPoints]. */
+/**
+ * Score change [points] of the move [id] of a war, or of an explosion in a territory match, scored by
+ * [player]; see [GameViewModel.matchPoints].
+ */
 data class MatchPoints(val id: Int, val player: Int, val points: Int)
 
 /** Data of the result card of a finished game, taken once when it ends; see [GameViewModel.gameResult]. */
@@ -397,6 +408,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     val currentHardness: Int get() = freeGameSpec?.hardness ?: 0
 
     /**
+     * Whether the free game on screen ([freeGameSpec]) has walls; the setting of new free games outside
+     * free games. Boards with and without walls keep their records in rows of their own.
+     */
+    private val currentWalls: Boolean get() = freeGameSpec?.walls ?: randomWalls
+
+    /**
      * Whether the autopilot of the "Esencja" mode is on: in the current free game, and at the start of
      * the next ones. Off on a new install. The menu switch and the button in the game both set it, and
      * the last choice is stored. Only free games of the sizes [EssenceGame.supports] have the autopilot.
@@ -429,6 +446,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     var autopilotMarks by mutableStateOf<AutopilotMarks?>(null)
         private set
 
+    /**
+     * Per-size best times of plain free games on every board, with walls or without; the statistics
+     * screen shows them with the row of every board. The menu and the result card show the records of
+     * the statistics rows of walls instead ([bestTimeMillis]).
+     */
     val bestTimes: SnapshotStateMap<BoardSize, Long> = mutableStateMapOf<BoardSize, Long>().also {
         it.putAll(prefs.loadBestTimes())
     }
@@ -437,12 +459,23 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     var progress by mutableStateOf(CampaignProgress.parse(prefs.campaignProgress))
         private set
 
-    /** Statistics of every finished game, won or lost; [finishGame] adds each game once. */
+    /**
+     * Statistics of every finished game, won or lost; [finishGame] adds each game once, and
+     * [recordAbandonedGame] a game left mid-play as lost.
+     */
     var stats by mutableStateOf<GameStats>(prefs.gameStats)
         private set
 
     /** [gameId] of the last game added to [stats], so a game is never counted twice. */
     private var statsRecordedFor = -1
+
+    /**
+     * Loss to record for the stored free game, campaign level or frozen puzzle [restoreSavedGame] is
+     * loading, when the player had moved in it; null otherwise. Leaving before the board is back counts
+     * it as lost ([recordAbandonedGame]), as leaving the game itself would; its [GameRecord.finishedAt]
+     * is set then. A zombie pursuit uses [restoringZombie] instead.
+     */
+    private var restoringLoss: GameRecord? = null
 
     /** Stars of the finished campaign game, for the result card; null in free games and while playing. */
     var lastRecord by mutableStateOf<RecordResult?>(null)
@@ -473,11 +506,19 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     /**
-     * Player who has to take the phone, or -1. Set when a turn of a match ends; until [confirmHandoff]
-     * clears it the board takes no moves, so the player who just moved cannot move for the next one.
+     * Player who has to take the phone, or -1. Set when a turn of a match ends, and when a new match
+     * starts, for its first player; until [confirmHandoff] clears it the board takes no moves, so the
+     * player who just moved cannot move for the next one.
      */
     var handoffTo by mutableIntStateOf(-1)
         private set
+
+    /**
+     * Player who makes the first move of the next new match ([MatchEngine.firstPlayer]): player 0 for a
+     * match started from the menu ([startMatch]), and for a rematch ([restart]) the player who did not
+     * start the match before it. A stored match comes back with its own first player.
+     */
+    private var nextMatchFirstPlayer = 0
 
     /**
      * Grows by one when a turn of a match ends and when the next player confirms the handoff. The
@@ -489,8 +530,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     /**
-     * Score change of the last move of a war, shown for a moment over the board, or null. Each move gets
-     * a new [MatchPoints.id], so equal changes in a row still show one after another.
+     * Score change of the last move of a war, or of the last explosion of a territory match (the mine and
+     * the penalty, for the opponent), shown for a moment over the board, or null. Each move gets a new
+     * [MatchPoints.id], so equal changes in a row still show one after another.
      */
     var matchPoints by mutableStateOf<MatchPoints?>(null)
         private set
@@ -524,6 +566,20 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Board size the menu offers for the next frozen puzzle: the last one chosen, stored in [prefs]. */
     var frozenSize by mutableStateOf(prefs.frozenSize ?: BoardSize.SMALL)
+        private set
+
+    /**
+     * True when the menu offers the hard tier for the next frozen puzzle ([GameConfig.Frozen.hard]): the
+     * last tier chosen, stored in [prefs].
+     */
+    var frozenHard by mutableStateOf(prefs.frozenHard)
+        private set
+
+    /**
+     * Last game started from the menu or the campaign map, which the home screen's "play again" starts
+     * once more ([playAgain]); null before the first game. Stored in [prefs], so it outlives the process.
+     */
+    var lastGame by mutableStateOf(prefs.lastGame)
         private set
 
     /** Levels of the zombie pursuit per board size; [finishGame] records each zombie game once. */
@@ -574,6 +630,26 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     /** Board size of the zombie pursuit on [board]; set with [zombie]. */
     private var zombieGameSize = BoardSize.SMALL
 
+    /**
+     * Board size of the stored zombie pursuit [restoreSavedGame] is loading, when the player had moved
+     * in it; null otherwise. Leaving before the board is back counts it as lost ([recordAbandonedZombie]),
+     * as leaving the pursuit itself would.
+     */
+    private var restoringZombie: BoardSize? = null
+
+    /**
+     * True when a stored zombie pursuit could not be continued (damaged, or a board this version builds
+     * differently): it counts neither as won nor as lost, and the screen tells the player so until
+     * [dismissZombieRestoreFailed].
+     */
+    var zombieRestoreFailed by mutableStateOf(false)
+        private set
+
+    /** The player has read that the stored zombie pursuit could not be continued. */
+    fun dismissZombieRestoreFailed() {
+        zombieRestoreFailed = false
+    }
+
     private var timerStartRealtime = 0L
 
     /**
@@ -611,8 +687,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
 
     /**
-     * Score of [player] in the match: cells owned in a territory match, points in a war; 0 outside a
-     * match. Reading it subscribes the caller to board changes.
+     * Score of [player] in the match: cells owned plus explosion penalties won in a territory match,
+     * points in a war; 0 outside a match. Reading it subscribes the caller to board changes.
      */
     fun matchScore(player: Int): Int {
         boardVersion
@@ -658,6 +734,16 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
 
     /**
+     * True while the match waits for its first move, so the handoff panel names the player who starts;
+     * reading it subscribes the caller to board changes.
+     */
+    val matchStarting: Boolean
+        get() {
+            boardVersion
+            return match?.moveCount == 0
+        }
+
+    /**
      * Mines nobody found in a finished territory match, which count for nobody; 0 while the match goes
      * on, in a war and outside a match. Reading it subscribes the caller to board changes.
      */
@@ -694,14 +780,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Best time of the free games of [size] on boards of [hardness], of the "Esencja" mode when
-     * [essence]; null before the first win. Only plain boards without the autopilot keep their records
-     * in [bestTimes]; Essence and hard boards keep theirs only in the statistics, one row per mode and
-     * hardness, so they never mix with the ordinary records. Reading it subscribes the caller to their
-     * changes.
+     * Best time of the free games of [size] on boards of [hardness] with ([walls] true) or without
+     * walls, of the "Esencja" mode when [essence]; null before the first unassisted win
+     * ([GameRecord.unassisted]). [walls] defaults to the setting new free games are drawn with. Each
+     * mode, hardness and walls has a row of its own in the statistics, so the records never mix; the
+     * per-size [bestTimes] of every board count only in the statistics screen. Reading it subscribes the
+     * caller to their changes.
      */
-    fun bestTimeMillis(size: BoardSize, essence: Boolean, hardness: Int = 0): Long? =
-        if (essence || hardness > 0) stats.freeTotals(size, essence, hardness).bestTimeMillis else bestTimes[size]
+    fun bestTimeMillis(size: BoardSize, essence: Boolean, hardness: Int = 0, walls: Boolean = randomWalls): Long? =
+        stats.freeTotals(size, essence, hardness, walls).bestTimeMillis
 
     /**
      * Hardness a new game of [forConfig] is drawn with: [boardHardness] for a free game of a size with
@@ -712,9 +799,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Starts a match of the mode, size and, for a territory match, moves per turn chosen in the menu. A
-     * war keeps the config valid with the fixed [WarRules.MOVES_PER_TURN].
+     * war keeps the config valid with the fixed [WarRules.MOVES_PER_TURN]. Player 0 starts it.
      */
     fun startMatch() {
+        nextMatchFirstPlayer = 0
         val moves = when (matchMode) {
             MatchMode.TERRITORY -> matchMovesPerTurn
             MatchMode.WAR -> WarRules.MOVES_PER_TURN
@@ -722,9 +810,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         start(GameConfig.Match(matchSize, moves, matchMode))
     }
 
-    /** Starts a frozen puzzle of the size chosen in the menu ([frozenSize]). */
+    /** Starts a frozen puzzle of the size and tier chosen in the menu ([frozenSize], [frozenHard]). */
     fun startFrozen() {
-        start(GameConfig.Frozen(frozenSize))
+        start(GameConfig.Frozen(frozenSize, frozenHard))
     }
 
     /** Starts a zombie pursuit on the size chosen in the menu ([zombieSize]). */
@@ -749,11 +837,69 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * Starts one more game like [lastGame], the home screen's "play again": a new board of the same size
+     * and settings, or the same campaign level. The menu choices it needs (walls, hardness, the
+     * "Esencja" mode, the size, tier or rules of the mode) are first set to those of the last game and
+     * stored, so the game is drawn with them and the mode screens show them. A hardness or the autopilot
+     * the size does not have is left as chosen. A locked or unknown level, or no last game, starts nothing.
+     */
+    fun playAgain() {
+        when (val last = lastGame ?: return) {
+            is LastGame.Free -> {
+                updateRandomWalls(last.walls)
+                if (last.size.supportsHard) updateBoardHardness(last.hardness)
+                if (EssenceGame.supports(last.size)) updateEssence(last.essence)
+                startGame(last.size)
+            }
+            is LastGame.Frozen -> {
+                updateRandomWalls(last.walls)
+                updateFrozenSize(last.size)
+                updateFrozenHard(last.hard)
+                startFrozen()
+            }
+            is LastGame.Zombie -> {
+                updateRandomWalls(last.walls)
+                updateZombieSize(last.size)
+                startZombie()
+            }
+            is LastGame.Match -> {
+                updateRandomWalls(last.walls)
+                updateMatchMode(last.mode)
+                updateMatchSize(last.size)
+                if (last.mode == MatchMode.TERRITORY) updateMatchMovesPerTurn(last.movesPerTurn)
+                startMatch()
+            }
+            is LastGame.Level -> startLevel(last.spec)
+        }
+    }
+
+    /**
+     * Stores [newConfig], with the walls, hardness and autopilot a new board of it is drawn with, as the
+     * [lastGame]. Called before the load starts, while those settings are the ones [loadGame] reads.
+     */
+    private fun rememberLastGame(newConfig: GameConfig) {
+        val walls = randomWalls
+        val last = when (newConfig) {
+            is GameConfig.Free -> LastGame.free(newConfig.size, hardnessFor(newConfig), walls, essence)
+            is GameConfig.Frozen -> LastGame.Frozen(newConfig.size, newConfig.hard, walls)
+            is GameConfig.Zombie -> LastGame.Zombie(newConfig.size, walls)
+            is GameConfig.Match -> LastGame.Match(newConfig.size, newConfig.mode, newConfig.movesPerTurn, walls)
+            is GameConfig.Level -> LastGame.Level(newConfig.spec)
+        }
+        lastGame = last
+        prefs.lastGame = last
+    }
+
+    /**
      * Shows the game screen and loads a game for [newConfig]. With [keepBoard] the board on screen
      * stays in view until the new one is ready (see [loadGame]); a game started from the menu or the
-     * campaign map clears it, since it belongs to a game the player has left.
+     * campaign map clears it, since it belongs to a game the player has left. The game becomes the
+     * [lastGame].
      */
     private fun start(newConfig: GameConfig, keepBoard: Boolean = false) {
+        // Recorded while the config still names the game on the board.
+        recordAbandonedGame()
+        rememberLastGame(newConfig)
         config = newConfig
         screen = Screen.GAME
         zoom = 1f
@@ -763,10 +909,16 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * New board for the same config; a campaign level comes back exactly as it was. The current board
-     * stays in view until the new one is ready.
+     * stays in view until the new one is ready. In a rematch the player who did not start the match on
+     * screen starts. A game still in play after the player's first move counts as lost
+     * ([recordAbandonedGame]); the game screen asks first ([leavingCountsAsLoss]). So does a stored game
+     * whose board still loads ([restoringLoss], [restoringZombie]): a restart drops it for a new game.
+     * Without a board or a stored game to replace, a restart while the first board loads does nothing.
      */
     fun restart() {
-        if (geometry != null) loadGame(keepBoard = board != null)
+        if (geometry == null && restoringLoss == null && restoringZombie == null) return
+        match?.let { nextMatchFirstPlayer = it.rematchFirstPlayer }
+        loadGame(keepBoard = board != null)
     }
 
     /** True while [loadGame] builds the next game; a board still in view then takes no moves. */
@@ -805,8 +957,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val hardness = hardnessFor(forConfig)
         val cached = geometryCache[forConfig.frequency]
         recordAbandonedZombie()
+        recordAbandonedGame()
         loadJob?.cancel()
         restoringText = null
+        restoringZombie = null
+        restoringLoss = null
         if (restore == null) prefs.clearSavedGame()
         cancelPendingHint()
         stopTimer()
@@ -845,6 +1000,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             slow?.cancel()
             geometryCache[forConfig.frequency] = built
             restoringText = null
+            restoringZombie = null
+            restoringLoss = null
             if (config != forConfig) return@launch
             if (game != null) {
                 geometry = built
@@ -853,6 +1010,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 prefs.clearSavedGame()
                 clearBoard(built)
                 screen = Screen.MENU
+                // A pursuit that cannot go on counts for nothing; the player learns why it is gone.
+                if (restore.zombie != null) zombieRestoreFailed = true
             } else {
                 clearBoard(built)
                 loadFailed = true
@@ -863,9 +1022,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * The board of the stored game [saved] for [forConfig] on [g], rebuilt from its spec, frozen-puzzle
      * spec or level and brought to the stored state by replaying its moves ([GameSnapshot.replayOn]); a
-     * match gets its [MatchEngine] with the replayed turns and scores. Null when the board cannot be
-     * built, is not the stored one ([GameSnapshot.fingerprint]) or the moves do not replay, and always
-     * for a zombie pursuit, which is never stored ([currentSnapshot]). Touches no view-model state, so it
+     * match gets its [MatchEngine] with the replayed turns and scores, a zombie pursuit its [ZombieTrail]
+     * brought back to the stored horde ([ZombieTrail.restore]). Null when the board cannot be built, is
+     * not the stored one ([GameSnapshot.fingerprint]), the moves do not replay or the stored horde does
+     * not fit the board. Touches no view-model state, so it
      * runs off the main thread like [buildGame]. Cancellation is passed on: [cancelled] goes to
      * [FreeGame.build] and [FrozenPuzzle.build], which stop with a [CancellationException] once it
      * returns true.
@@ -890,21 +1050,34 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 is GameConfig.Frozen -> {
                     val mode = saved.mode as? GameMode.Frozen ?: return null
-                    if (mode.size != forConfig.size) return null
-                    val puzzle = FrozenPuzzle.build(FrozenSpec(mode.size, mode.seed, mode.walls), g, cancelled)
+                    if (mode.size != forConfig.size || mode.hard != forConfig.hard) return null
+                    val puzzle = FrozenPuzzle.build(mode.spec, g, cancelled)
                     PreparedGame(puzzle.layout, puzzle.board, puzzle.focus, null, frozen = puzzle.spec)
                 }
-                is GameConfig.Zombie -> return null
+                is GameConfig.Zombie -> {
+                    val spec = saved.freeGameSpec() ?: return null
+                    if (saved.zombie == null || spec.size != forConfig.size) return null
+                    val game = FreeGame.build(spec, g, cancelled)
+                    PreparedGame(game.layout, game.board, game.start, game.spec)
+                }
             }
             if (GameSnapshot.fingerprint(prepared.board) != saved.fingerprint) return null
             if (forConfig is GameConfig.Match) {
-                val engine = MatchEngine(prepared.board, forConfig.rules())
+                val engine = MatchEngine(prepared.board, forConfig.rules(), saved.match?.firstPlayer ?: 0)
                 if (!saved.replayOn(engine)) return null
                 return PreparedGame(prepared.layout, prepared.board, prepared.start, prepared.spec, engine, saved)
             }
             if (!saved.replayOn(prepared.board)) return null
+            // The horde of a pursuit comes back on the replayed board; a state that does not fit it throws.
+            val savedZombie = saved.zombie
+            val trail = if (forConfig is GameConfig.Zombie && savedZombie != null) {
+                ZombieTrail(prepared.board, prepared.layout.links, prepared.start, savedZombie.unitsPerSecond)
+                    .also { it.restore(savedZombie.trail) }
+            } else {
+                null
+            }
             return PreparedGame(
-                prepared.layout, prepared.board, prepared.start, prepared.spec, null, saved, prepared.frozen,
+                prepared.layout, prepared.board, prepared.start, prepared.spec, null, saved, prepared.frozen, trail,
             )
         } catch (e: CancellationException) {
             throw e
@@ -980,6 +1153,18 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         screen = Screen.STATS
     }
 
+    /**
+     * Opens a screen reached from the home screen: a mode screen ([Screen.FREE_PLAY], [Screen.FROZEN],
+     * [Screen.ZOMBIE], [Screen.MATCH]) or the settings ([Screen.SETTINGS]); back returns to the home
+     * screen through [backToMenu]. Any other screen is ignored, as those have their own ways in.
+     */
+    fun openMenuPage(page: Screen) {
+        when (page) {
+            Screen.FREE_PLAY, Screen.FROZEN, Screen.ZOMBIE, Screen.MATCH, Screen.SETTINGS -> screen = page
+            Screen.MENU, Screen.CAMPAIGN, Screen.GAME, Screen.HOW_TO, Screen.STATS -> Unit
+        }
+    }
+
     /** Opens the menu; a game left this way is over, so its stored copy is removed. */
     fun backToMenu() {
         leaveGame()
@@ -987,20 +1172,22 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Leaves the game screen: to the campaign map after a level, to the menu after a free game. The
-     * stored copy of the game is removed.
+     * Leaves the game screen for the screen of the game's mode ([exitScreenOf]): the campaign map after a
+     * level, the mode screen after any other game. The stored copy of the game is removed.
      */
     fun exitGame() {
         leaveGame()
-        screen = if (config is GameConfig.Level) Screen.CAMPAIGN else Screen.MENU
+        screen = exitScreenOf(config)
     }
 
     /**
      * Stops everything that runs for the game on screen before another screen opens. No way leads back
      * to the game, so a paused timer is dropped too, and a later [resumeFromBackground] starts nothing.
+     * Like a restart, leaving a game still in play after the player's first move counts it as lost.
      */
     private fun leaveGame() {
         recordAbandonedZombie()
+        recordAbandonedGame()
         loadJob?.cancel()
         cancelPendingHint()
         stopTimer()
@@ -1090,6 +1277,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun updateFrozenSize(size: BoardSize) {
         frozenSize = size
         prefs.frozenSize = size
+    }
+
+    /** Tier of the frozen puzzles started from the menu from now on: hard when [hard]; stored for the next launch. */
+    fun updateFrozenHard(hard: Boolean) {
+        frozenHard = hard
+        prefs.frozenHard = hard
     }
 
     /** Board size of the zombie pursuits started from the menu from now on; stored for the next launch. */
@@ -1228,6 +1421,26 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
 
     /**
+     * True while leaving or restarting the single-player game on screen would count it as lost: a free
+     * game, campaign level, frozen puzzle or zombie pursuit still in play after the player's first move
+     * ([AbandonedGame.countsAsLoss]), or such a game restored after the end of the process while its
+     * board still loads and its loss is held in [restoringLoss] or [restoringZombie]. The game screen
+     * then asks for confirmation first. Reading it subscribes the caller to board changes.
+     */
+    val leavingCountsAsLoss: Boolean
+        get() {
+            boardVersion
+            if (config is GameConfig.Match || screen != Screen.GAME) return false
+            if (loading) return restoringLoss != null || restoringZombie != null
+            val b = board ?: return false
+            return AbandonedGame.countsAsLoss(
+                inPlay = b.status == GameStatus.PLAYING,
+                playerMoved = playerMoved,
+                recorded = false,
+            )
+        }
+
+    /**
      * The next player has the phone: the board of the match takes moves again. The ball stands on that
      * player's last view ([switchMatchView] has turned it there behind the panel); should anything have
      * moved it since, it is set there now, so every turn starts on the mover's own view.
@@ -1296,13 +1509,20 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
      * Single tap in double-tap mode (delayed, or the first tap of a broken double tap). On a revealed
      * far cell it only switches the highlight of its scope on or off (see [highlightCell]). On any
      * other cell it clears the highlight and reveals the cell if it is covered; in a match the reveal
-     * is a move of [matchMove].
+     * is a move of [matchMove]. On another revealed cell, with the autopilot on, it moves the
+     * autopilot there ([steerAutopilot]); the actions follow [RevealedTapRules].
      */
     fun singleTap(cell: Int, forGame: Int): Feedback {
         val b = activeBoard(cell, forGame) ?: return Feedback.NONE
-        if (b.isRevealed(cell) && isFarCell(cell)) {
-            toggleHighlight(cell)
-            return Feedback.NONE
+        if (b.isRevealed(cell)) {
+            when (RevealedTapRules.onTap(false, isFarCell(cell), b.canChord(cell), canSteer())) {
+                RevealedTapAction.HIGHLIGHT -> {
+                    toggleHighlight(cell)
+                    return Feedback.NONE
+                }
+                RevealedTapAction.STEER -> return steerAutopilot(cell)
+                RevealedTapAction.CHORD, RevealedTapAction.NONE -> Unit
+            }
         }
         highlightCell = -1
         match?.let { return matchMove(it, cell, MatchAction.REVEAL) }
@@ -1354,13 +1574,20 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
      * as many known mines in its scope as its number and at least one covered cell without a flag).
      * Otherwise the tap switches the highlight of its scope on or off, like [singleTap] does. A tap on
      * any other cell clears the highlight. In a match the reveal and the chord are each one move of
-     * [matchMove].
+     * [matchMove]. On another revealed cell that cannot chord, with the autopilot on, the tap moves the
+     * autopilot there ([steerAutopilot]); the actions follow [RevealedTapRules].
      */
     fun tapImmediate(cell: Int, forGame: Int): Feedback {
         val b = activeBoard(cell, forGame) ?: return Feedback.NONE
-        if (b.isRevealed(cell) && isFarCell(cell) && !b.canChord(cell)) {
-            toggleHighlight(cell)
-            return Feedback.NONE
+        if (b.isRevealed(cell)) {
+            when (RevealedTapRules.onTap(true, isFarCell(cell), b.canChord(cell), canSteer())) {
+                RevealedTapAction.HIGHLIGHT -> {
+                    toggleHighlight(cell)
+                    return Feedback.NONE
+                }
+                RevealedTapAction.STEER -> return steerAutopilot(cell)
+                RevealedTapAction.CHORD, RevealedTapAction.NONE -> Unit
+            }
         }
         if (cell != highlightCell) highlightCell = -1
         match?.let {
@@ -1510,10 +1737,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
      * One move of match [m]: [action] on [cell] (a reveal, a claim of a mine, a chord or an auto claim).
      * A move that does not apply changes nothing and gives [ignored]. A mine that goes off shakes the
      * ball; the move that ends the match starts the confetti. In a war the points of the move go to
-     * [matchPoints]. After the last move of a turn the board waits behind the handoff panel for the next
-     * player ([handoffTo]), and the ball turns to that player's last view ([switchMatchView]). Moves of a
-     * match never start the timer, and a match never reaches [finishGame], so lives, hints, best times
-     * and statistics take no part.
+     * [matchPoints], in a territory match those of an explosion only. After the move that ends a turn the
+     * board waits behind the handoff panel for the next player ([handoffTo]), and the ball turns to that
+     * player's last view ([switchMatchView]). Moves of a match never start the timer, and a match never
+     * reaches [finishGame], so lives, hints, best times and statistics take no part.
      */
     private fun matchMove(m: MatchEngine, cell: Int, action: MatchAction, ignored: Feedback = Feedback.NONE): Feedback {
         val move = when (action) {
@@ -1526,8 +1753,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         logMove(SnapshotAction.of(action), cell)
         highlightCell = -1
         playerMoved = true
-        if (m.rules is WarRules) {
-            matchPoints = MatchPoints((matchPoints?.id ?: 0) + 1, move.mover, move.points)
+        // In a territory match only an explosion shows its points, the mine and the penalty of the opponent.
+        if (m.rules is WarRules || move.kind == MatchMoveKind.EXPLOSION) {
+            matchPoints = MatchPoints((matchPoints?.id ?: 0) + 1, move.gainer, move.points)
         }
         boardVersion++
         if (move.kind == MatchMoveKind.EXPLOSION) startEffect(SphereEffect.MINE_HIT, cell)
@@ -1642,20 +1870,49 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
      * game has one and it is on ([essence]), and lets the cells it changed glow ([autopilotMarks]). Its
      * reveals and flags go to [moveLog] like the player's, so a stored game replays them. A run that
      * changes the board starts a timer that does not run yet, as a player's move does, unless
-     * [startsTimer] is false (the opening run of a new board). Returns true when it finished the board;
-     * the caller then ends the game ([finishGame]). The caller bumps [boardVersion].
+     * [startsTimer] is false (the opening run of a new board). With [markAnchor] the cell of
+     * [lastMoveCell] glows too, also when the run changes nothing. Returns true when it finished the
+     * board; the caller then ends the game ([finishGame]). The caller bumps [boardVersion].
      */
-    private fun runAutopilot(startsTimer: Boolean = true): Boolean {
+    private fun runAutopilot(startsTimer: Boolean = true, markAnchor: Boolean = false): Boolean {
         if (!essence) return false
         val pilot = autopilot ?: return false
         val b = board ?: return false
         if (lastMoveCell !in 0 until b.cellCount) return false
         val run = pilot.run(lastMoveCell)
-        if (run.result == MoveResult.NOTHING) return false
+        val anchor = if (markAnchor) lastMoveCell else -1
+        if (run.result == MoveResult.NOTHING) {
+            if (markAnchor) autopilotMarks = AutopilotMarks(run, b.cellCount, System.nanoTime(), anchor)
+            return false
+        }
         moveLog.addAll(run.moves)
-        autopilotMarks = AutopilotMarks(run, b.cellCount, System.nanoTime())
+        autopilotMarks = AutopilotMarks(run, b.cellCount, System.nanoTime(), anchor)
         if (startsTimer && timerStartRealtime == 0L) startTimer()
         return run.result == MoveResult.WON
+    }
+
+    /** True when a tap on a revealed cell may move the autopilot: it is on in the current game. */
+    private fun canSteer(): Boolean = essence && autopilot != null && match == null
+
+    /**
+     * Moves the autopilot of the "Esencja" mode to the revealed [cell] ([lastMoveCell]) and runs it
+     * from there at once, for a tap on a revealed cell that has no other action ([RevealedTapRules]).
+     * The cell glows briefly with the cells the run changed ([autopilotMarks]). Moving the autopilot is
+     * no move of the player: when the run changes nothing, only the autopilot's range moves, the timer
+     * does not start and the game does not count as moved in ([playerMoved]). A run that changes the
+     * board counts as the player's move on [cell] ([onPlayerMove]), since the player chose where it
+     * played; one that finishes the board ends the game. Clears the highlight, as a tap on any other
+     * cell does.
+     */
+    private fun steerAutopilot(cell: Int): Feedback {
+        highlightCell = -1
+        lastMoveCell = cell
+        val logged = moveLog.size
+        val won = runAutopilot(markAnchor = true)
+        if (moveLog.size > logged) onPlayerMove(cell)
+        boardVersion++
+        if (won) finishGame(won = true)
+        return Feedback.NONE
     }
 
     /** True for a far cell that shows its number; a silent cell of a frozen puzzle has no scope to show. */
@@ -1713,15 +1970,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Marks that the player has acted in this game, on [cell], where the autopilot's range is centred
-     * next ([lastMoveCell]). The first move starts the timer; every move clears the highlight. The
-     * first move of a zombie pursuit stores the pursuit as in progress
-     * ([GamePreferences.markZombiePursuit]), so a pursuit the end of the process cuts short still
-     * counts as lost at the next start ([recordInterruptedZombie]).
+     * next ([lastMoveCell]). The first move starts the timer; every move clears the highlight.
      */
     private fun onPlayerMove(cell: Int) {
         lastMoveCell = cell
         highlightCell = -1
-        if (!playerMoved && zombie != null) prefs.markZombiePursuit(zombieGameSize, gameId)
         playerMoved = true
         if (timerStartRealtime == 0L) startTimer()
     }
@@ -1733,7 +1986,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
      * free game or a match, null for a campaign level and a frozen puzzle. [frozen] is the spec of a
      * frozen puzzle, whose [start] is only the cell the view turns to. A game rebuilt from a stored one
      * ([rebuildGame]) carries that stored game in [restored], its board already brought to the stored
-     * state and, for a match, the [match] that replayed its moves.
+     * state and, for a match, the [match] that replayed its moves, for a zombie pursuit the horde
+     * ([zombie]) brought back to the stored one.
      */
     private class PreparedGame(
         val layout: BoardLayout,
@@ -1743,6 +1997,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val match: MatchEngine? = null,
         val restored: GameSnapshot? = null,
         val frozen: FrozenSpec? = null,
+        val zombie: ZombieTrail? = null,
     )
 
     /**
@@ -1788,14 +2043,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             PreparedGame(level.layout, level.board, level.start, null)
         }
         is GameConfig.Frozen -> {
-            val puzzle = FrozenPuzzle.draw(g, forConfig.size, walls, cancelled = cancelled)
+            val puzzle = FrozenPuzzle.draw(g, forConfig.size, walls, cancelled = cancelled, hard = forConfig.hard)
             PreparedGame(puzzle.layout, puzzle.board, puzzle.focus, null, frozen = puzzle.spec)
         }
-        // Drawn like a free game; its spec is not kept, since zombie games are neither recorded in the
-        // statistics nor stored as a game in progress.
+        // Drawn like a free game. Its spec serves only to store the pursuit in progress, since zombie
+        // games are not recorded in the statistics ([newBoard] keeps it out of [freeGameSpec]).
         is GameConfig.Zombie -> {
             val game = FreeGame.draw(g, forConfig.size, walls, cancelled = cancelled)
-            PreparedGame(game.layout, game.board, game.start, null)
+            PreparedGame(game.layout, game.board, game.start, game.spec)
         }
     }
 
@@ -1805,10 +2060,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
      * turns at once so the start cell faces the player; the board takes moves straight away. The start
      * cell gets no pulse: the expanding rings belong to [useHint] alone, so they never mark a revealed
      * cell the player did not ask a hint for. Any effect left from the previous board stops. For a match
-     * the board comes with a new [MatchEngine], with player 1 to move, at the default zoom; this start
-     * view becomes the last view of both players, so each player's first turn starts from it and no
-     * view of an earlier match is kept. A game rebuilt from a stored one continues where it was stored
-     * ([continueRestored]).
+     * the board comes with a new [MatchEngine], started by [nextMatchFirstPlayer] (the handoff panel names
+     * that player before the first move), at the default zoom; this start view becomes the last view of
+     * both players, so each player's first turn starts from it and no view of an earlier match is kept.
+     * A game rebuilt from a stored one continues where it was stored ([continueRestored]).
      */
     private fun newBoard(game: PreparedGame) {
         val g = geometry ?: return
@@ -1824,7 +2079,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         layout = game.layout
         board = game.board
         val current = config
-        match = game.match ?: if (current is GameConfig.Match) MatchEngine(game.board, current.rules()) else null
+        match = game.match
+            ?: if (current is GameConfig.Match) MatchEngine(game.board, current.rules(), nextMatchFirstPlayer) else null
         autopilot = if (autopilotAvailable) Autopilot(game.board, game.layout.links) else null
         // A stored Essence game stays one; any game whose autopilot is on now is one too.
         val restoredEssence = (game.restored?.mode as? GameMode.Free)?.essence == true
@@ -1846,11 +2102,17 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         gameId++
         boardVersion++
         focusOn(g, game.start, animate = false)
-        if (match != null) {
+        val newMatch = match
+        if (newMatch != null) {
             zoom = 1f
             for (player in 0 until MatchEngine.PLAYERS) {
                 matchOrientations[player].set(orientation)
                 matchZooms[player] = zoom
+            }
+            // A new match opens with the handoff panel for its first player; a stored one restores its own.
+            if (game.restored == null) {
+                handoffTo = newMatch.currentPlayer
+                gestureEpoch++
             }
         }
         startEffect(SphereEffect.NONE, -1)
@@ -1924,15 +2186,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * The current game as a [GameSnapshot], or null when there is nothing to keep: another screen, a
-     * board still loading or missing, a finished game or match, a zombie pursuit, or a board this version
-     * cannot rebuild from what it would store (an unknown level, a free-game spec the snapshot does not
-     * reproduce). A free game stores whether it is an Essence game ([autopilotUsed]) in its mode; the
-     * autopilot's own on state is the stored [essence] setting, and its moves are in [moveLog]. A frozen
-     * puzzle stores its [FrozenSpec].
+     * board still loading or missing, a finished game or match, or a board this version cannot rebuild
+     * from what it would store (an unknown level, a free-game spec the snapshot does not reproduce). A
+     * free game stores whether it is an Essence game ([autopilotUsed]) in its mode; the autopilot's own on
+     * state is the stored [essence] setting, and its moves are in [moveLog]. A frozen puzzle stores its
+     * [FrozenSpec].
      *
-     * A zombie pursuit is not stored: its horde moves on a clock that a stored game could not bring back
-     * as it was, so the pursuit ends with the app's process. Once the player has moved it then counts
-     * as lost at the next start ([recordInterruptedZombie]).
+     * A zombie pursuit stores its board like a free game and its horde as it stands ([SnapshotZombie]):
+     * the level, the speed, the game-clock time the horde has been moved to ([zombieClockMillis]) and
+     * [ZombieTrail.state]. The horde only moves on [zombieTick], so the pursuit goes on from exactly here.
      */
     private fun currentSnapshot(): GameSnapshot? {
         if (screen != Screen.GAME || loading) return null
@@ -1959,10 +2221,20 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 GameSnapshot.modeOf(spec)
             }
             is GameConfig.Frozen -> {
-                val frozen = frozenSpec?.takeIf { it.size == current.size } ?: return null
-                GameMode.Frozen(frozen.size, frozen.seed, frozen.walls)
+                val frozen = frozenSpec?.takeIf { it.size == current.size && it.hard == current.hard } ?: return null
+                GameMode.Frozen.of(frozen)
             }
-            is GameConfig.Zombie -> return null
+            is GameConfig.Zombie -> {
+                if (spec == null) return null
+                GameSnapshot.modeOf(spec)
+            }
+        }
+        val savedZombie = if (current is GameConfig.Zombie) {
+            val trail = zombie ?: return null
+            if (trail.isOverrun) return null
+            SnapshotZombie(zombieLevel, trail.unitsPerSecond, zombieClockMillis, trail.state())
+        } else {
+            null
         }
         val savedMatch = if (current is GameConfig.Match && m != null) {
             SnapshotMatch(
@@ -1970,6 +2242,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 movesPerTurn = current.movesPerTurn,
                 handoffPending = handoffTo >= 0,
                 playerViews = (0 until MatchEngine.PLAYERS).map { viewOf(matchOrientations[it], matchZooms[it]) },
+                firstPlayer = m.firstPlayer,
             )
         } else {
             null
@@ -1989,9 +2262,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             playerMoved = playerMoved,
             elapsedMillis = elapsed,
             view = viewOf(orientation, zoom),
+            zombie = savedZombie,
         )
         // A spec the snapshot would not rebuild exactly is not stored, since the rebuilt board would differ.
-        val freeBoard = current is GameConfig.Free || current is GameConfig.Match
+        val freeBoard = current is GameConfig.Free || current is GameConfig.Match || current is GameConfig.Zombie
         if (freeBoard && snapshot.freeGameSpec() != spec) return null
         return snapshot
     }
@@ -2024,8 +2298,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * Opens the game [saveGameInProgress] stored when the app last stopped, if there is one: the game
      * screen shows at once, with its loading text, and [loadGame] rebuilds the board off the main thread.
-     * A stored game that cannot be read is removed and the menu stays. The stored copy is removed when
-     * the load starts (see [restoringText]); the next stop of the app stores the game again.
+     * A stored game that cannot be read is removed and the menu stays; when it was a zombie pursuit, it
+     * counts for nothing and [zombieRestoreFailed] tells the player. The stored copy is removed when the
+     * load starts (see [restoringText]); the next stop of the app stores the game again.
      */
     private fun restoreSavedGame() {
         val text = prefs.savedGame ?: return
@@ -2034,6 +2309,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             val restoredConfig = saved?.let { configOf(it) }
             if (saved == null || restoredConfig == null) {
                 prefs.clearSavedGame()
+                if (GameSnapshot.mentionsZombie(text)) zombieRestoreFailed = true
                 return
             }
             config = restoredConfig
@@ -2043,18 +2319,65 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             prefs.clearSavedGame()
             loadGame(keepBoard = false, restore = saved)
             restoringText = text
+            if (saved.playerMoved && restoreMayWork(restoredConfig, saved)) {
+                when (restoredConfig) {
+                    is GameConfig.Zombie -> restoringZombie = restoredConfig.size
+                    // Matches are not recorded.
+                    is GameConfig.Match -> Unit
+                    // The lives lost are known only once the moves are replayed on the board; a lost
+                    // game's lives count in no total, so none are recorded.
+                    else -> restoringLoss = AbandonedGame.record(
+                        mode = saved.mode,
+                        finishedAt = 0L,
+                        timeMillis = saved.elapsedMillis,
+                        livesLost = 0,
+                        hintsUsed = (restoredConfig.hints - saved.hintsLeft).coerceAtLeast(0),
+                    )
+                }
+            }
         } catch (e: RuntimeException) {
             Log.w(LOG_TAG, "stored game could not be opened", e)
             loadJob?.cancel()
             restoringText = null
+            restoringZombie = null
+            restoringLoss = null
             prefs.clearSavedGame()
             screen = Screen.MENU
+            if (GameSnapshot.mentionsZombie(text)) zombieRestoreFailed = true
         }
     }
 
     /**
+     * True when the stored game [saved] passes the checks [rebuildGame] makes before it builds a board
+     * for [forConfig]: a known campaign level, a valid free-game spec of the config's size, a zombie
+     * horde, a frozen puzzle of the config's size and tier. Only then does [restoreSavedGame] hold a
+     * loss for leaving while the board loads; a stored game the rebuild is sure to drop counts for
+     * nothing. The checks on the rebuilt board cannot run before it is built: a board this version
+     * builds differently ([GameSnapshot.fingerprint], for example a campaign level of an earlier
+     * version), moves that do not replay or a horde that does not fit. A game left while it loads
+     * still counts as lost then, though the rebuild would have dropped it.
+     */
+    private fun restoreMayWork(forConfig: GameConfig, saved: GameSnapshot): Boolean = try {
+        when (forConfig) {
+            is GameConfig.Level -> {
+                val mode = saved.mode as? GameMode.Level
+                mode != null && Campaign.byId(mode.levelId) == forConfig.spec
+            }
+            is GameConfig.Free, is GameConfig.Match -> saved.freeGameSpec()?.size?.frequency == forConfig.frequency
+            is GameConfig.Frozen -> {
+                val mode = saved.mode as? GameMode.Frozen
+                mode != null && mode.size == forConfig.size && mode.hard == forConfig.hard
+            }
+            is GameConfig.Zombie -> saved.zombie != null && saved.freeGameSpec()?.size == forConfig.size
+        }
+    } catch (e: RuntimeException) {
+        false
+    }
+
+    /**
      * Config of the stored game [saved]; null for a level this version does not know. An Essence game
-     * comes back as a free game; [newBoard] marks it again from its mode.
+     * comes back as a free game; [newBoard] marks it again from its mode. A zombie pursuit comes back as
+     * one.
      */
     private fun configOf(saved: GameSnapshot): GameConfig? {
         val savedMatch = saved.match
@@ -2062,10 +2385,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             is GameMode.Level -> Campaign.byId(mode.levelId)?.let { GameConfig.Level(it) }
             is GameMode.Free -> if (savedMatch != null) {
                 GameConfig.Match(mode.size, savedMatch.movesPerTurn, savedMatch.mode)
+            } else if (saved.zombie != null) {
+                GameConfig.Zombie(mode.size)
             } else {
                 GameConfig.Free(mode.size)
             }
-            is GameMode.Frozen -> GameConfig.Frozen(mode.size)
+            is GameMode.Frozen -> GameConfig.Frozen(mode.size, mode.hard)
         }
     }
 
@@ -2170,27 +2495,32 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         // A game the player made no move in (the autopilot finished it) has no time of the player's own:
         // it never sets a best time.
         val timed = playerMoved
+        // Only a win without a hint and without a lost life sets a best time ([GameRecord.unassisted]);
+        // other wins still count as wins and in the streaks.
+        val unassisted = (config.hints - hintsLeft) <= 0 && (board?.detonatedCount ?: 0) == 0
+        val recordWin = won && timed && unassisted
         when (val current = config) {
-            is GameConfig.Free -> if (won && timed && (autopilotUsed || currentHardness > 0)) {
-                // A game the autopilot played in or on a hard board never sets an ordinary best time.
-                // Essence and hard-board records live in the statistics alone, one row per mode and
-                // hardness; recordStats below adds this game.
-                val previous = bestTimeMillis(current.size, autopilotUsed, currentHardness)
+            is GameConfig.Free -> if (recordWin) {
+                // Each mode, hardness and walls keeps its records in a statistics row of its own;
+                // recordStats below adds this game.
+                val previous = bestTimeMillis(current.size, autopilotUsed, currentHardness, currentWalls)
                 isNewBest = previous == null || elapsed < previous
-            } else if (won && timed && !autopilotUsed) {
-                val size = current.size
-                val previous = bestTimes[size]
-                if (previous == null || elapsed < previous) {
-                    bestTimes[size] = elapsed
-                    prefs.saveBestTime(size, elapsed)
-                    isNewBest = true
+                if (!autopilotUsed && currentHardness == 0) {
+                    // The per-size record of every plain board, the one versions before the rows of
+                    // walls show in their menu.
+                    val size = current.size
+                    val best = bestTimes[size]
+                    if (best == null || elapsed < best) {
+                        bestTimes[size] = elapsed
+                        prefs.saveBestTime(size, elapsed)
+                    }
                 }
             }
-            is GameConfig.Level -> recordLevel(current.spec, won)
+            is GameConfig.Level -> recordLevel(current.spec, won, if (timed) elapsed else null)
             is GameConfig.Match -> Unit
             // Frozen puzzles keep their records in their own statistics key, apart from [bestTimes].
-            is GameConfig.Frozen -> if (won && timed) {
-                val previous = stats.frozenTotals(current.size).bestTimeMillis
+            is GameConfig.Frozen -> if (recordWin) {
+                val previous = stats.frozenTotals(current.size, current.hard).bestTimeMillis
                 if (previous == null || elapsed < previous) isNewBest = true
             }
             is GameConfig.Zombie -> recordZombie(current.size, won)
@@ -2209,7 +2539,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             won = won,
             timeMillis = finalTimeMillis,
             newBest = isNewBest,
-            bestMillis = bestTimeMillis(current.size, autopilotUsed, currentHardness),
+            bestMillis = bestTimeMillis(current.size, autopilotUsed, currentHardness, currentWalls),
             hardness = currentHardness,
         )
         is GameConfig.Level -> GameResult.Level(
@@ -2231,7 +2561,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             won = won,
             timeMillis = finalTimeMillis,
             newBest = isNewBest,
-            bestMillis = stats.frozenTotals(current.size).bestTimeMillis,
+            bestMillis = stats.frozenTotals(current.size, current.hard).bestTimeMillis,
         )
         is GameConfig.Zombie -> GameResult.Zombie(
             won = won,
@@ -2253,24 +2583,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private fun recordStats(won: Boolean, elapsed: Long, timed: Boolean) {
         val b = board ?: return
         if (statsRecordedFor == gameId) return
-        val mode = when (val current = config) {
-            is GameConfig.Free -> {
-                val spec = freeGameSpec?.takeIf { it.size == current.size } ?: return
-                GameSnapshot.modeOf(spec).copy(essence = autopilotUsed)
-            }
-            is GameConfig.Level -> {
-                if (Campaign.byId(current.spec.id) == null) return
-                GameMode.Level(current.spec.id)
-            }
-            // Matches and zombie games are not recorded.
-            is GameConfig.Match -> return
-            // Zombie games count only in [zombieProgress].
-            is GameConfig.Zombie -> return
-            is GameConfig.Frozen -> {
-                val spec = frozenSpec?.takeIf { it.size == current.size } ?: return
-                GameMode.Frozen(spec.size, spec.seed, spec.walls)
-            }
-        }
+        val mode = statsMode() ?: return
         statsRecordedFor = gameId
         val hintsUsed = (config.hints - hintsLeft).coerceAtLeast(0)
         val record = GameRecord(
@@ -2286,13 +2599,73 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Stores the stars of a finished level. A loss earns none and leaves the progress as it is, but
-     * still yields a [RecordResult] so the result card can show the best stars so far.
+     * Statistics mode of the game on the board, from [config]: null for a match or a zombie pursuit,
+     * which the statistics do not record, for a free game without a matching [freeGameSpec] or a
+     * frozen puzzle without a matching [frozenSpec], and for a level unknown to [Campaign].
      */
-    private fun recordLevel(level: LevelSpec, won: Boolean) {
+    private fun statsMode(): GameMode? = when (val current = config) {
+        is GameConfig.Free -> freeGameSpec?.takeIf { it.size == current.size }
+            ?.let { GameSnapshot.modeOf(it).copy(essence = autopilotUsed) }
+        is GameConfig.Level -> if (Campaign.byId(current.spec.id) == null) null else GameMode.Level(current.spec.id)
+        // Matches are not recorded.
+        is GameConfig.Match -> null
+        // Zombie games count only in [zombieProgress].
+        is GameConfig.Zombie -> null
+        is GameConfig.Frozen -> frozenSpec?.takeIf { it.size == current.size && it.hard == current.hard }
+            ?.let { GameMode.Frozen.of(it) }
+    }
+
+    /**
+     * Counts the game on the board as lost in [stats] when the player leaves it (restart, another game,
+     * another screen) while it is still in play after the first move ([AbandonedGame]), so leaving never
+     * saves a record or a streak. Free games, campaign levels and frozen puzzles; a zombie pursuit counts
+     * in [recordAbandonedZombie] instead and a match not at all. A campaign level loses no stars this
+     * way: as with any lost game, its progress stays as it is and only the statistics of its branch
+     * count the loss. Each game counts once ([statsRecordedFor]). A stored game left while it still
+     * loads ([restoringLoss]) counts the same way, once.
+     */
+    private fun recordAbandonedGame() {
+        val restoring = restoringLoss
+        if (restoring != null) {
+            restoringLoss = null
+            stats = stats.add(restoring.copy(finishedAt = System.currentTimeMillis().coerceAtLeast(0L)))
+            prefs.gameStats = stats
+            return
+        }
+        val b = board ?: return
+        val inPlay = b.status == GameStatus.PLAYING
+        if (!AbandonedGame.countsAsLoss(inPlay, playerMoved, recorded = statsRecordedFor == gameId)) return
+        val mode = statsMode() ?: return
+        statsRecordedFor = gameId
+        val elapsed = if (timerStartRealtime == 0L) {
+            null
+        } else {
+            val end = if (pausedAtRealtime != 0L) pausedAtRealtime else SystemClock.elapsedRealtime()
+            (end - timerStartRealtime).coerceAtLeast(0L)
+        }
+        val record = AbandonedGame.record(
+            mode = mode,
+            finishedAt = System.currentTimeMillis().coerceAtLeast(0L),
+            timeMillis = elapsed,
+            livesLost = b.detonatedCount,
+            hintsUsed = (config.hints - hintsLeft).coerceAtLeast(0),
+        )
+        stats = stats.add(record)
+        prefs.gameStats = stats
+    }
+
+    /**
+     * Stores the stars of a finished level. A loss earns none and leaves the progress as it is, but
+     * still yields a [RecordResult] so the result card can show the best stars so far. [timeMillis] is
+     * the time of the game, null for a game without a time of the player's own, which then gets no
+     * time star.
+     */
+    private fun recordLevel(level: LevelSpec, won: Boolean, timeMillis: Long?) {
         val b = board ?: return
         val hintsUsed = (config.hints - hintsLeft).coerceAtLeast(0)
-        val result = progress.record(level, won, livesLost = b.detonatedCount, hintsUsed = hintsUsed)
+        val result = progress.record(
+            level, won, livesLost = b.detonatedCount, hintsUsed = hintsUsed, timeMillis = timeMillis,
+        )
         if (result.improved) {
             progress = result.progress
             prefs.campaignProgress = result.progress.serialize()
@@ -2305,7 +2678,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * Creates the horde for [game] when the current config is a zombie pursuit, and starts its steps;
      * clears it otherwise. The speed comes from the level of the size and the player's pace in free
-     * games ([ZombiePace]), both read once here, at the start of the game.
+     * games ([ZombiePace]), both read once here, at the start of the game. A pursuit rebuilt from a
+     * stored one ([rebuildGame]) keeps its own horde, level and horde clock instead.
      */
     private fun setUpZombie(game: PreparedGame) {
         stopZombie()
@@ -2314,14 +2688,23 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             zombie = null
             return
         }
-        val level = zombieProgress.level(current.size)
-        val pace = ZombiePace.secondsPerCell(stats, current.size)
-        val trail = ZombieTrail(game.board, game.layout.links, game.start, ZombiePace.unitsPerSecond(level, pace))
-        zombieLevel = level
+        val stored = game.restored?.zombie
+        val restoredTrail = game.zombie
+        val trail: ZombieTrail
+        if (stored != null && restoredTrail != null) {
+            trail = restoredTrail
+            zombieLevel = stored.level
+            zombieClockMillis = stored.clockMillis
+        } else {
+            val level = zombieProgress.level(current.size)
+            val pace = ZombiePace.secondsPerCell(stats, current.size)
+            trail = ZombieTrail(game.board, game.layout.links, game.start, ZombiePace.unitsPerSecond(level, pace))
+            zombieLevel = level
+            zombieClockMillis = 0L
+        }
         zombieGameSize = current.size
         zombie = trail
         zombieOverrunFeedback = false
-        zombieClockMillis = 0L
         zombieSecondsLeft = trail.secondsToOverrun().toFloat()
         val forGame = gameId
         zombieJob = scope.launch {
@@ -2370,38 +2753,26 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Counts a zombie pursuit the player leaves (restart, another game, another screen) as lost when it
-     * is still in play and the player has moved, so leaving never saves the level from dropping.
+     * is still in play and the player has moved, so leaving never saves the level from dropping. A stored
+     * pursuit left while it still loads ([restoringZombie]) counts the same way.
      */
     private fun recordAbandonedZombie() {
+        val restoring = restoringZombie
+        if (restoring != null) {
+            restoringZombie = null
+            recordZombie(restoring, won = false)
+            return
+        }
         val b = board ?: return
         if (zombie == null || b.status != GameStatus.PLAYING || !playerMoved) return
         recordZombie(zombieGameSize, won = false)
     }
 
-    /**
-     * Moves the level of [size] after a finished zombie game; each game counts once. The game is then no
-     * longer in progress, so its marker ([GamePreferences.markZombiePursuit]) goes.
-     */
+    /** Moves the level of [size] after a finished zombie game; each game counts once. */
     private fun recordZombie(size: BoardSize, won: Boolean) {
         if (zombieRecordedFor == gameId) return
         zombieRecordedFor = gameId
         zombieProgress = zombieProgress.record(size, won)
-        prefs.zombieProgress = zombieProgress
-        prefs.clearZombiePursuit(gameId)
-    }
-
-    /**
-     * Counts as lost the zombie pursuit that was still in progress after the player's first move when
-     * the last view model ended without recording it, with the app's process or on its own
-     * ([GamePreferences.zombiePursuit]), so ending the app never saves the level from dropping, and
-     * removes the marker. Runs once, when the view model is created; a pursuit is never stored, so none
-     * of this view model can be in progress yet.
-     */
-    private fun recordInterruptedZombie() {
-        val size = prefs.zombiePursuit?.size
-        prefs.clearZombiePursuit()
-        if (size == null) return
-        zombieProgress = zombieProgress.record(size, won = false)
         prefs.zombieProgress = zombieProgress
     }
 
@@ -2413,7 +2784,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     // Placed after every property, so all state exists before a stored game is opened.
     init {
-        recordInterruptedZombie()
+        // Version 0.8.0 marked a pursuit in progress to count it as lost after the end of the process.
+        // Pursuits are stored now, so a marker it left is dropped without counting anything.
+        prefs.clearZombiePursuit()
         restoreSavedGame()
     }
 

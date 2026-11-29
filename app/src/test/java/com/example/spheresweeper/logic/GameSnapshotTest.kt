@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /** Text form of [GameSnapshot], its replay of moves and its board fingerprint. */
@@ -273,6 +274,201 @@ class GameSnapshotTest {
             view = view,
         ).serialize()
         assertNull(GameSnapshot.parse(text.replace("B,L,${Campaign.all.first().id}", "B,L,no-such-level")))
+    }
+
+    // ---------------------------------------------------------------- zombie pursuit
+
+    private val zombiePart = SnapshotZombie(
+        level = 4,
+        unitsPerSecond = 0.1 + 0.2,
+        clockMillis = 61_000L,
+        trail = ZombieTrail.State(
+            clockMillis = 60_750L,
+            units = 1.0 / 3.0,
+            eaten = listOf(5, 2, 9),
+            queued = listOf(11),
+            waiting = emptyList(),
+            crossed = listOf(40, 7),
+        ),
+    )
+
+    private fun zombieSnapshot() = freeSnapshot().copy(zombie = zombiePart)
+
+    @Test
+    fun aZombiePursuitSurvivesTheTextForm() {
+        val snapshot = zombieSnapshot()
+        val text = snapshot.serialize()
+        assertTrue(text, text.endsWith(";ZE,5,2,9;ZQ,11;ZW;ZC,40,7"))
+        val parsed = GameSnapshot.parse(text)
+        assertEquals(snapshot, parsed)
+        // Units and speed come back to the last bit, so the horde goes on exactly.
+        assertEquals(zombiePart.unitsPerSecond.toRawBits(), parsed!!.zombie!!.unitsPerSecond.toRawBits())
+        assertEquals(zombiePart.trail.units.toRawBits(), parsed.zombie!!.trail.units.toRawBits())
+        assertEquals(snapshot.freeGameSpec(), parsed.freeGameSpec())
+    }
+
+    @Test
+    fun aVersionTwoSnapshotReadsAsBefore() {
+        val v2 = "V,${GameSnapshot.PREVIOUS_VERSION}"
+        val free = freeSnapshot()
+        assertEquals(free, GameSnapshot.parse(free.serialize().replaceFirst("V,${GameSnapshot.VERSION}", v2)))
+        val essence = freeSnapshot(listOf(SnapshotMove(SnapshotAction.AUTOPILOT_FLAG, 4)))
+            .copy(mode = GameMode.Free(BoardSize.MEDIUM, -42L, 3, true, essence = true))
+        assertEquals(essence, GameSnapshot.parse(essence.serialize().replaceFirst("V,${GameSnapshot.VERSION}", v2)))
+        val frozen = freeSnapshot().copy(mode = GameMode.Frozen(BoardSize.SMALL, 5L, true))
+        assertEquals(frozen, GameSnapshot.parse(frozen.serialize().replaceFirst("V,${GameSnapshot.VERSION}", v2)))
+        val match = matchSnapshot(listOf(SnapshotMove(SnapshotAction.CLAIM, 4)))
+        assertEquals(match, GameSnapshot.parse(match.serialize().replaceFirst("V,${GameSnapshot.VERSION}", v2)))
+        // Version 2 and version 1 had no zombie pursuit.
+        val zombie = zombieSnapshot().serialize()
+        assertNull(GameSnapshot.parse(zombie.replaceFirst("V,${GameSnapshot.VERSION}", v2)))
+        assertNull(GameSnapshot.parse(zombie.replaceFirst("V,${GameSnapshot.VERSION}", "V,${GameSnapshot.OLD_VERSION}")))
+    }
+
+    @Test
+    fun damagedZombieTextIsIgnored() {
+        val text = zombieSnapshot().serialize()
+        val head = "Z,4,${0.1 + 0.2},61000,60750,${1.0 / 3.0}"
+        assertTrue(text, text.contains(";$head;"))
+        val essenceBoard = freeSnapshot().copy(mode = GameMode.Free(BoardSize.MEDIUM, -42L, 3, true, essence = true))
+            .serialize().split(";").first { it.startsWith("B,") }
+        val hardBoard = freeSnapshot()
+            .copy(mode = GameMode.Free(BoardSize.MEDIUM, -42L, 3, true, FreeGameSpec.GENERATOR_HARD, hardness = 1))
+            .serialize().split(";").first { it.startsWith("B,") }
+        val plainBoard = text.split(";").first { it.startsWith("B,") }
+        val zombieEntries = text.substringAfter(";M,F4,R6")
+        val damaged = listOf(
+            text.replace(";ZE,5,2,9", ""),
+            text.replace(";ZW", ";ZW;ZW"),
+            text.replace(head, ""),
+            text.replace(head, "Z,4"),
+            text.replace(head, "$head,1"),
+            text.replace(head, "Z,11,${0.1 + 0.2},61000,60750,${1.0 / 3.0}"),
+            text.replace(head, "Z,4,0.0,61000,60750,0.5"),
+            text.replace(head, "Z,4,NaN,61000,60750,0.5"),
+            text.replace(head, "Z,4,0.3,-1,60750,0.5"),
+            text.replace(head, "Z,4,0.3,61000,-1,0.5"),
+            text.replace(head, "Z,4,0.3,61000,60750,-0.5"),
+            text.replace(head, "Z,4,0.3,61000,60750,Infinity"),
+            text.replace(head, "Z,4,x,61000,60750,0.5"),
+            text.replace("ZE,5,2,9", "ZE,5,x,9"),
+            text.replace("ZE,5,2,9", "ZE,5,-2,9"),
+            text.replace("ZE,5,2,9", "ZE,5,,9"),
+            text.replace("ZC,40,7", "ZC,40,7.5"),
+            text.replace(plainBoard, essenceBoard),
+            text.replace(plainBoard, hardBoard),
+            matchSnapshot(listOf(SnapshotMove(SnapshotAction.CLAIM, 4))).serialize() + zombieEntries,
+        )
+        for (bad in damaged) assertNull(bad, GameSnapshot.parse(bad))
+    }
+
+    @Test
+    fun aZombiePursuitNeedsAPlainFreeGameBoardPlayedAlone() {
+        val notAllowed = listOf(
+            { freeSnapshot().copy(mode = GameMode.Free(BoardSize.MEDIUM, -42L, 3, true, essence = true), zombie = zombiePart) },
+            { freeSnapshot().copy(mode = GameMode.Frozen(BoardSize.SMALL, 5L, true), zombie = zombiePart) },
+            { freeSnapshot().copy(mode = GameMode.Level(Campaign.all.first().id), zombie = zombiePart) },
+            { matchSnapshot(emptyList()).copy(zombie = zombiePart) },
+            { zombiePart.copy(level = 0) },
+            { zombiePart.copy(unitsPerSecond = Double.POSITIVE_INFINITY) },
+        )
+        for (make in notAllowed) {
+            try {
+                make()
+                fail("accepted")
+            } catch (e: IllegalArgumentException) {
+                // Rejected, as it should be.
+            }
+        }
+    }
+
+    /**
+     * One step of a pursuit on [board] chased by [trail], the same for the same board and step [k]: every
+     * third step reveals the lowest safe cell next to the revealed area, or takes the wrong flag off the
+     * lowest one when all of them are flagged; every seventh puts a wrong flag on the highest one, every
+     * 23rd from the fifth on a hint boosts the horde, and then 700 ms pass. Moves go to [log].
+     */
+    private fun pursuitStep(board: MinesweeperBoard, trail: ZombieTrail, k: Int, log: MutableList<SnapshotMove>) {
+        if (board.status != GameStatus.PLAYING || trail.isOverrun) return
+        fun safeNextToRevealed(cell: Int) = board.isPresent(cell) && !board.isRevealed(cell) && !board.isMine(cell) &&
+            board.neighbors[cell].any { board.isRevealed(it) }
+        fun nextToRevealed(cell: Int) = safeNextToRevealed(cell) && !board.isFlagged(cell)
+        if (k % 3 == 0) {
+            val cell = (0 until board.cellCount).firstOrNull { nextToRevealed(it) }
+            if (cell != null) {
+                assertNotEquals(MoveResult.NOTHING, board.reveal(cell))
+                log.add(SnapshotMove(SnapshotAction.REVEAL, cell))
+            } else {
+                val flagged = (0 until board.cellCount).firstOrNull { safeNextToRevealed(it) }
+                if (flagged != null) {
+                    assertTrue(board.toggleFlag(flagged))
+                    log.add(SnapshotMove(SnapshotAction.FLAG, flagged))
+                }
+            }
+        }
+        if (k % 7 == 0 && board.status == GameStatus.PLAYING) {
+            val cell = (0 until board.cellCount).lastOrNull { nextToRevealed(it) }
+            if (cell != null) {
+                assertTrue(board.toggleFlag(cell))
+                log.add(SnapshotMove(SnapshotAction.FLAG, cell))
+            }
+        }
+        if (k % 23 == 5) trail.boost(ZombieTrail.HINT_UNITS)
+        trail.advance(700L)
+    }
+
+    @Test
+    fun aZombiePursuitStoredMidGameGoesOnAsIfNeverStored() {
+        val size = BoardSize.MEDIUM
+        val geometry = SphereGeometry.build(size.frequency)
+        val game = FreeGame.draw(geometry, size, walls = true, seeds = StableRandom(4L))
+        val board = game.board
+        val speed = ZombiePace.unitsPerSecond(3, 2.0)
+        val trail = ZombieTrail(board, game.layout.links, game.start, speed)
+        val moves = ArrayList<SnapshotMove>()
+        for (k in 0 until 50) pursuitStep(board, trail, k, moves)
+        assertEquals(GameStatus.PLAYING, board.status)
+        assertFalse(trail.isOverrun)
+        assertTrue("the horde has started", trail.eatenCount > 0)
+
+        val snapshot = GameSnapshot(
+            mode = GameSnapshot.modeOf(game.spec),
+            match = null,
+            fingerprint = GameSnapshot.fingerprint(board),
+            moves = moves.toList(),
+            hintsLeft = 0,
+            playerMoved = true,
+            elapsedMillis = 35_000L,
+            view = view,
+            zombie = SnapshotZombie(level = 3, unitsPerSecond = speed, clockMillis = 35_000L, trail = trail.state()),
+        )
+        val parsed = GameSnapshot.parse(snapshot.serialize())!!
+        assertEquals(snapshot, parsed)
+        assertEquals(game.spec, parsed.freeGameSpec())
+
+        // The board rebuilt from its spec, the moves replayed and a new horde brought to the stored one.
+        val rebuilt = FreeGame.build(parsed.freeGameSpec()!!, geometry)
+        assertEquals(parsed.fingerprint, GameSnapshot.fingerprint(rebuilt.board))
+        assertTrue(parsed.replayOn(rebuilt.board))
+        val saved = parsed.zombie!!
+        val restored = ZombieTrail(rebuilt.board, rebuilt.layout.links, rebuilt.start, saved.unitsPerSecond)
+        restored.restore(saved.trail)
+        assertEquals(trail.state(), restored.state())
+        assertEquals(trail.unitsToOverrun(), restored.unitsToOverrun(), 0.0)
+        assertEquals(trail.uneatenFrontierCount(), restored.uneatenFrontierCount())
+        assertArrayEquals(trail.crossedCells(), restored.crossedCells())
+
+        // The same inputs from here on give the same pursuit.
+        val movesAfter = ArrayList<SnapshotMove>()
+        val restoredMovesAfter = ArrayList<SnapshotMove>()
+        for (k in 50 until 400) {
+            pursuitStep(board, trail, k, movesAfter)
+            pursuitStep(rebuilt.board, restored, k, restoredMovesAfter)
+            assertEquals("step $k", trail.state(), restored.state())
+            assertEquals("step $k", trail.isOverrun, restored.isOverrun)
+            assertEquals("step $k", board.status, rebuilt.board.status)
+        }
+        assertEquals(movesAfter, restoredMovesAfter)
     }
 
     // ---------------------------------------------------------------- replay

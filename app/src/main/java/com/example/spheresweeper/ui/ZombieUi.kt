@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -201,7 +202,7 @@ internal fun ZombieAdvantageBar(vm: GameViewModel, modifier: Modifier = Modifier
 
 /**
  * End of a zombie pursuit: escape, the horde, or a mine that took the last life; the level played and
- * the level of the next game; the time; a new pursuit on the same size and the way back to the menu.
+ * the level of the next game; the time; a new pursuit on the same size and the way back to the zombie screen.
  */
 @Composable
 internal fun ZombieResultCard(
@@ -274,4 +275,29 @@ internal fun ZombieResultCard(
             )
         }
     }
+}
+
+/**
+ * Tells the player that the stored zombie pursuit could not be continued ([GameViewModel.zombieRestoreFailed]):
+ * the pursuit is gone and counts neither as won nor as lost. Closed by its button or by back.
+ */
+@Composable
+internal fun ZombieRestoreFailedDialog(vm: GameViewModel) {
+    val colors = themeColors
+    AlertDialog(
+        onDismissRequest = { vm.dismissZombieRestoreFailed() },
+        confirmButton = {
+            GlowTextButton(
+                text = stringResource(R.string.zombie_restore_failed_ok),
+                onClick = { vm.dismissZombieRestoreFailed() },
+                primary = true,
+                accent = colors.primary,
+            )
+        },
+        title = { Text(stringResource(R.string.zombie_restore_failed_title)) },
+        text = { Text(stringResource(R.string.zombie_restore_failed_message)) },
+        containerColor = colors.panel,
+        titleContentColor = colors.textPrimary,
+        textContentColor = colors.textSecondary,
+    )
 }

@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="stats_title">Statistics</string>
-    <string name="stats_card_subtitle">Wins, times and streaks in free play and the campaign</string>
     <string name="stats_empty_title">No statistics yet</string>
-    <string name="stats_empty">Finish your first game, won or lost, and the statistics appear here. An abandoned game does not count.</string>
+    <string name="stats_empty">Finish your first game, won or lost, and the statistics appear here. A game you leave after your first move counts as lost.</string>
     <string name="stats_section_empty">No finished games</string>
     <string name="stats_games_wins">games: %1$d · wins: %2$d</string>
     <string name="stats_win_rate">%1$d%%</string>
@@ -12,4 +11,12 @@
     <string name="stats_streak">Current streak</string>
     <string name="stats_best_streak">Best streak</string>
     <string name="stats_no_value">–</string>
+    <string name="stats_with_walls">%1$s · with walls</string>
+    <string name="stats_without_walls">%1$s · without walls</string>
+    <string name="stats_all_boards">%1$s · all boards, with games before 0.8.1</string>
+    <string name="stats_record_rule">Best and average times count only wins without hints and without lost lives. The all-boards row also counts older games the old way.</string>
+    <string name="stats_record_wins">wins that count for records: %1$d of %2$d</string>
+    <string name="game_leave_title">Leave the game?</string>
+    <string name="game_counts_as_lost">The game is under way, so it will count as lost.</string>
+    <string name="game_keep_playing">Keep playing</string>
 </resources>

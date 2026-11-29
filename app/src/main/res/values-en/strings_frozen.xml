@@ -1,13 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="frozen_section">Puzzle</string>
     <string name="frozen_title">Frozen sphere</string>
     <string name="frozen_card_subtitle">Every number is shown from the start and no new one ever appears.</string>
-    <string name="frozen_rules">Mark every covered cell: a flag for a mine, a reveal for a safe cell. A revealed cell shows a dash, not a number. The numbers you see are always enough to work everything out without guessing. A mine costs a life as in a free game. Walls as in a free game, without rooms or padlocks.</string>
+    <string name="frozen_rules">Mark every covered cell: a flag for a mine, a reveal for a safe cell. A revealed cell shows a dash, not a number. The numbers you see are always enough to work everything out without guessing. A mine costs a life as in a Random game. Walls as in a Random game, without rooms or padlocks. A hard puzzle also makes you combine three or more numbers at once.</string>
+    <!-- Choice of the tier of the next frozen puzzle in the menu card, above the board sizes. -->
+    <string name="frozen_tier">Difficulty</string>
+    <string name="frozen_tier_normal">Normal</string>
+    <string name="frozen_tier_hard">Hard</string>
     <string name="frozen_size">Board</string>
     <string name="frozen_start">Play</string>
     <string name="frozen_hint">Frozen sphere: no new numbers will appear</string>
     <string name="how_to_frozen_title">Frozen sphere</string>
-    <string name="how_to_frozen">A puzzle in the style of Hexcells. From the start you see every number you will get, and no new one appears. Mark each covered cell as a mine with a flag or as safe by revealing it. A revealed cell shows a dash instead of a number and opens nothing around it. A cell shown with the number 0 has no dash. The mine counter and the visible numbers are always enough to solve the whole sphere by logic alone. A mine you hit costs a life, and you win once every safe cell is revealed. The frozen sphere has its own statistics and records.</string>
+    <string name="how_to_frozen">A puzzle in the style of Hexcells. From the start you see every number you will get, and no new one appears. Mark each covered cell as a mine with a flag or as safe by revealing it. A revealed cell shows a dash instead of a number and opens nothing around it. A cell shown with the number 0 has no dash. The mine counter and the visible numbers are always enough to solve the whole sphere by logic alone. A mine you hit costs a life, and you win once every safe cell is revealed. Above the board sizes you choose a Normal or a Hard puzzle. A normal one always makes you combine two numbers at least once. A hard one also has places where you have to combine three or more numbers at once, and the larger the board, the more such places it has. The frozen sphere has its own statistics and records, separate for normal and hard puzzles.</string>
     <string name="stats_frozen_section">Frozen sphere</string>
 </resources>

@@ -2,14 +2,14 @@
 <resources>
     <string name="hard_boards_label">Boards</string>
     <string name="hard_level_0">Normal</string>
-    <string name="hard_level_1">Slightly hard</string>
+    <string name="hard_level_1">Challenging</string>
     <string name="hard_level_2">Hard</string>
     <string name="hard_level_3">Very hard</string>
-    <string name="hard_boards_desc">Hard boards more often need two numbers combined or the mine counter. Still no guessing. Separate records. No Tiny board.</string>
-    <!-- Statistics section of hard boards: the section name, then the hardness, e.g. "Free play — Hard". -->
+    <string name="hard_boards_desc">Harder boards more often need two numbers combined or the mine counter, and Very hard ones also three numbers at once. Still no guessing. Separate records. No Tiny board.</string>
+    <!-- Statistics section of hard boards: the section name, then the hardness, e.g. "Random game — Hard". -->
     <string name="stats_hard_section">%1$s — %2$s</string>
     <!-- Result card of a game on a hard board: the hardness, e.g. "Boards: Hard". -->
     <string name="result_hardness">Boards: %1$s</string>
     <string name="how_to_hard_title">Hard boards</string>
-    <string name="how_to_hard">In the menu, above the free play boards, you choose Normal, Hard or Very hard boards. A hard board is still solved without guessing, but more often you have to combine two numbers or use the mine counter. A very hard board needs this most often. The choice applies to free play, with the Essence autopilot too, on every board but Tiny. Each level has its own records and statistics. Frozen sphere, the pursuit and two-player games always use normal boards.</string>
+    <string name="how_to_hard">On the Random game screen, you choose Normal, Challenging, Hard or Very hard boards. Every one of them is solved without guessing. The higher the level, the more often you have to combine two numbers or use the mine counter. A very hard board usually also has places where you have to combine three or more numbers at once. A harder board never opens more cells at the start than a normal one. The choice applies to Random games, with the Essence autopilot too, on every board but Tiny. Each level has its own records and statistics. Frozen sphere, Pursuit and Match always use normal boards. Frozen sphere has its own choice of a Normal or a Hard puzzle instead.</string>
 </resources>

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Home screen: the card that starts the last game again, with its settings in one line below. -->
+    <string name="home_play_again">Zagraj ponownie</string>
+    <string name="home_free_play">Gra losowa</string>
+    <string name="home_free_play_subtitle">Nowa plansza w każdej grze. Wybierz rozmiar i trudność.</string>
+    <!-- Zombie tile: the chosen board size and the level the next pursuit on it is played at. -->
+    <string name="home_zombie_subtitle">%1$s · poziom %2$d z %3$d</string>
+    <string name="home_match_title">Mecz</string>
+    <string name="home_match_subtitle">Dwóch graczy na jednym telefonie</string>
+
+    <!-- Parts of the one-line description of the last game, e.g. "Duża · Trudne · ściany". -->
+    <string name="summary_walls_on">ściany</string>
+    <string name="summary_walls_off">bez ścian</string>
+    <string name="summary_zombie_level">poziom %1$d</string>
+    <plurals name="summary_moves">
+        <item quantity="one">%d ruch</item>
+        <item quantity="few">%d ruchy</item>
+        <item quantity="many">%d ruchów</item>
+        <item quantity="other">%d ruchu</item>
+    </plurals>
+
+    <!-- Walls switch on the pages of the frozen puzzle, the zombie pursuit and the match. -->
+    <string name="setting_walls_shared">Ściany na planszy</string>
+    <string name="setting_walls_shared_desc">Ten sam wybór działa w grze losowej, Zastygłej kuli, Pogoni i meczu. Kampania się nie zmienia.</string>
+</resources>

@@ -2,14 +2,14 @@
 <resources>
     <string name="hard_boards_label">Plansze</string>
     <string name="hard_level_0">Zwykłe</string>
-    <string name="hard_level_1">Lekko trudne</string>
+    <string name="hard_level_1">Wymagające</string>
     <string name="hard_level_2">Trudne</string>
     <string name="hard_level_3">Bardzo trudne</string>
-    <string name="hard_boards_desc">Trudne plansze częściej wymagają połączenia dwóch liczb albo licznika min. Dalej bez zgadywania. Osobne rekordy. Bez planszy Maleńkiej.</string>
-    <!-- Statistics section of hard boards: the section name, then the hardness, e.g. "Wolna gra — Trudne". -->
+    <string name="hard_boards_desc">Trudniejsze plansze częściej wymagają połączenia dwóch liczb albo licznika min, a Bardzo trudne także trzech liczb naraz. Dalej bez zgadywania. Osobne rekordy. Bez planszy Maleńkiej.</string>
+    <!-- Statistics section of hard boards: the section name, then the hardness, e.g. "Gra losowa — Trudne". -->
     <string name="stats_hard_section">%1$s — %2$s</string>
     <!-- Result card of a game on a hard board: the hardness, e.g. "Plansze: Trudne". -->
     <string name="result_hardness">Plansze: %1$s</string>
     <string name="how_to_hard_title">Trudne plansze</string>
-    <string name="how_to_hard">W menu, nad listą plansz wolnej gry, wybierasz plansze Zwykłe, Trudne albo Bardzo trudne. Trudną planszę też rozwiążesz bez zgadywania, ale częściej musisz połączyć dwie liczby albo użyć licznika min. Bardzo trudna wymaga tego najczęściej. Wybór działa w wolnej grze, także z autopilotem Esencji, na każdej planszy oprócz Maleńkiej. Każdy poziom ma osobne rekordy i statystyki. Zastygła kula, Pogoń i gra dla dwóch graczy zawsze mają zwykłe plansze.</string>
+    <string name="how_to_hard">Na ekranie Gry losowej wybierasz plansze Zwykłe, Wymagające, Trudne albo Bardzo trudne. Każdą rozwiążesz bez zgadywania. Im wyższy poziom, tym częściej musisz połączyć dwie liczby albo użyć licznika min. Bardzo trudna plansza zwykle ma też miejsca, w których trzeba połączyć trzy liczby lub więcej naraz. Trudniejsza plansza nie odkrywa na starcie więcej pól niż zwykła. Wybór działa w Grze losowej, także z autopilotem Esencji, na każdej planszy oprócz Maleńkiej. Każdy poziom ma osobne rekordy i statystyki. Zastygła kula, Pogoń i Mecz zawsze mają zwykłe plansze. Zastygła kula ma za to własny wybór łamigłówki Zwykłej albo Trudnej.</string>
 </resources>
