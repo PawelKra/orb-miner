@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setting_essence">Essence</string>
+    <string name="setting_essence_desc">Free games start with the autopilot on. It makes the obvious moves near your last move. Switch it in the game with the lightning button. Separate records. No Tiny board.</string>
+    <string name="stats_essence_section">Essence</string>
+    <string name="action_autopilot_on">Turn the autopilot on</string>
+    <string name="action_autopilot_off">Turn the autopilot off</string>
+    <string name="how_to_essence_title">Essence</string>
+    <string name="how_to_essence">Essence is free play with an autopilot. The autopilot is off by default. Turn it on in the menu, below the free play boards, or during a game with the lightning button. The same button turns it off at any moment, and the game remembers your choice. The autopilot makes the moves that follow from a single number. It acts only within three steps of your last move, or of the start cell before your first move. A step leads to a neighbouring cell: a wall blocks it, and a portal counts as one step. When a number has as many covered cells around it as it still misses mines, the autopilot flags them. When a number already has all its mines, it reveals the rest of the cells around it. Its moves may open further ones, but only within the same reach. The cells it changed glow for a moment. You are left with the moves farther away and the ones that need two numbers or the mine counter. The autopilot uses your flag only when the revealed numbers prove it. A wrong flag never leads it onto a mine. A game in which the autopilot was on at any moment goes to the separate Essence records and statistics.</string>
+</resources>

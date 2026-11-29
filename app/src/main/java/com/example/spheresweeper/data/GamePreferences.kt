@@ -7,6 +7,7 @@ import com.example.spheresweeper.logic.BoardSize
 import com.example.spheresweeper.logic.GameStats
 import com.example.spheresweeper.logic.MatchMode
 import com.example.spheresweeper.logic.SaveBackup
+import com.example.spheresweeper.logic.ZombieProgress
 
 /** Settings, best times and campaign progress stored locally in SharedPreferences. */
 class GamePreferences(context: Context) {
@@ -41,6 +42,11 @@ class GamePreferences(context: Context) {
         get() = prefs.getBoolean(KEY_RANDOM_WALLS, true)
         set(value) = prefs.edit { putBoolean(KEY_RANDOM_WALLS, value) }
 
+    /** Whether free games started from the menu are played in the "Esencja" mode. */
+    var essence: Boolean
+        get() = prefs.getBoolean(KEY_ESSENCE, false)
+        set(value) = prefs.edit { putBoolean(KEY_ESSENCE, value) }
+
     /**
      * Board size last chosen for a two-player match, stored by its name, or null before the first choice
      * and for a name this version does not know.
@@ -62,6 +68,17 @@ class GamePreferences(context: Context) {
             return MatchMode.values().firstOrNull { it.name == name }
         }
         set(value) = prefs.edit { putString(KEY_MATCH_MODE, value?.name) }
+
+    /**
+     * Board size last chosen for a frozen puzzle, stored by its name, or null before the first choice and
+     * for a name this version does not know.
+     */
+    var frozenSize: BoardSize?
+        get() {
+            val name = prefs.getString(KEY_FROZEN_SIZE, null) ?: return null
+            return BoardSize.values().firstOrNull { it.name == name }
+        }
+        set(value) = prefs.edit { putString(KEY_FROZEN_SIZE, value?.name) }
 
     /** Moves per turn last chosen for a two-player match, or null before the first choice. */
     var matchMovesPerTurn: Int?
@@ -86,6 +103,22 @@ class GamePreferences(context: Context) {
     fun clearSavedGame() {
         if (prefs.contains(KEY_SAVED_GAME)) prefs.edit { remove(KEY_SAVED_GAME) }
     }
+
+    /** Levels of the zombie pursuit, stored in the text form of [ZombieProgress.serialize]. */
+    var zombieProgress: ZombieProgress
+        get() = ZombieProgress.parse(prefs.getString(KEY_ZOMBIE_PROGRESS, null))
+        set(value) = prefs.edit { putString(KEY_ZOMBIE_PROGRESS, value.serialize()) }
+
+    /**
+     * Board size last chosen for the zombie pursuit, stored by its name, or null before the first choice
+     * and for a name this version does not know.
+     */
+    var zombieSize: BoardSize?
+        get() {
+            val name = prefs.getString(KEY_ZOMBIE_SIZE, null) ?: return null
+            return BoardSize.values().firstOrNull { it.name == name }
+        }
+        set(value) = prefs.edit { putString(KEY_ZOMBIE_SIZE, value?.name) }
 
     /** Best time in milliseconds for [size], or null when the board was never won. */
     fun bestTimeMillis(size: BoardSize): Long? {
@@ -119,6 +152,7 @@ class GamePreferences(context: Context) {
         matchSize = matchSize,
         matchMovesPerTurn = matchMovesPerTurn,
         matchMode = matchMode,
+        zombieProgress = prefs.getString(KEY_ZOMBIE_PROGRESS, null),
     )
 
     /**
@@ -141,6 +175,7 @@ class GamePreferences(context: Context) {
             backup.matchSize?.let { putString(KEY_MATCH_SIZE, it.name) }
             backup.matchMovesPerTurn?.let { putInt(KEY_MATCH_MOVES, it) }
             backup.matchMode?.let { putString(KEY_MATCH_MODE, it.name) }
+            backup.zombieProgress?.let { putString(KEY_ZOMBIE_PROGRESS, ZombieProgress.parse(it).serialize()) }
         }
         syncBestTimes()
     }
@@ -179,9 +214,13 @@ class GamePreferences(context: Context) {
         const val KEY_MATCH_SIZE = "match_size"
         const val KEY_MATCH_MOVES = "match_moves_per_turn"
         const val KEY_MATCH_MODE = "match_mode"
+        const val KEY_FROZEN_SIZE = "frozen_size"
         const val KEY_RANDOM_WALLS = "random_walls"
+        const val KEY_ESSENCE = "essence_mode"
         const val KEY_GAME_STATS = "game_stats"
         const val KEY_SAVED_GAME = "saved_game"
+        const val KEY_ZOMBIE_PROGRESS = "zombie_progress"
+        const val KEY_ZOMBIE_SIZE = "zombie_size"
         const val NO_TIME = -1L
     }
 }

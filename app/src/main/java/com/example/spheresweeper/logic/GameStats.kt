@@ -1,11 +1,20 @@
 package com.example.spheresweeper.logic
 
-/** Which games the statistics add up together: free games of one [BoardSize] or levels of one campaign [Branch]. */
+/**
+ * Which games the statistics add up together: free games of one [BoardSize], free games of one size in
+ * the "Esencja" mode, levels of one campaign [Branch] or frozen puzzles of one [BoardSize].
+ */
 sealed class StatsKey {
     data class FreeSize(val size: BoardSize) : StatsKey()
 
+    /** Free games of [size] played with the autopilot of the "Esencja" mode; kept apart from [FreeSize]. */
+    data class EssenceSize(val size: BoardSize) : StatsKey()
+
     /** Levels of [branch]; [Branch.TRUNK] counts as a branch of its own. */
     data class CampaignBranch(val branch: Branch) : StatsKey()
+
+    /** Frozen puzzles ([FrozenPuzzle]) of [size]; kept apart from the free games of the same size. */
+    data class FrozenSize(val size: BoardSize) : StatsKey()
 }
 
 /** What a finished game was played on. */
@@ -17,7 +26,8 @@ sealed class GameMode {
      * A free game of [size]. [seed] is the seed the board was built from, [rooms] the room count the
      * board was built with (0 for an open board) and [walls] whether walls were on. As in
      * [FreeGameSpec], a board without walls has no rooms. [generator] is [FreeGameSpec.generator];
-     * games stored without it were built with [FreeGameSpec.GENERATOR_ORIGINAL].
+     * games stored without it were built with [FreeGameSpec.GENERATOR_ORIGINAL]. [essence] marks a game
+     * of the "Esencja" mode, which counts in its own statistics row ([StatsKey.EssenceSize]).
      */
     data class Free(
         val size: BoardSize,
@@ -25,6 +35,7 @@ sealed class GameMode {
         val rooms: Int,
         val walls: Boolean,
         val generator: Int = FreeGameSpec.GENERATOR_ORIGINAL,
+        val essence: Boolean = false,
     ) : GameMode() {
         init {
             require(rooms >= 0) { "negative room count $rooms" }
@@ -34,7 +45,7 @@ sealed class GameMode {
             }
         }
 
-        override val key: StatsKey get() = StatsKey.FreeSize(size)
+        override val key: StatsKey get() = if (essence) StatsKey.EssenceSize(size) else StatsKey.FreeSize(size)
     }
 
     /** A campaign level, by its [LevelSpec.id]; the id must name a level of [Campaign]. */
@@ -42,6 +53,14 @@ sealed class GameMode {
         val level: LevelSpec = requireNotNull(Campaign.byId(levelId)) { "unknown level id $levelId" }
 
         override val key: StatsKey get() = StatsKey.CampaignBranch(level.branch)
+    }
+
+    /**
+     * A frozen puzzle of [size]. [seed] and [walls] are those of its [FrozenSpec], from which
+     * [FrozenPuzzle.build] builds the same puzzle again.
+     */
+    data class Frozen(val size: BoardSize, val seed: Long, val walls: Boolean) : GameMode() {
+        override val key: StatsKey get() = StatsKey.FrozenSize(size)
     }
 }
 
@@ -129,12 +148,16 @@ data class StatsTotals(
  *
  * [serialize] and [parse] turn the statistics into one String and back, for simple key-value storage.
  * Entries are separated by ";" and fields by ",". The first entry is the format version, `V,1`. Then:
- * - totals: `T,F,<BoardSize>` or `T,C,<Branch>`, followed by played, wins, best time ([NO_VALUE] before
- *   the first win), sum of winning times, current streak and best streak;
+ * - totals: `T,F,<BoardSize>`, `T,E,<BoardSize>` (the "Esencja" mode), `T,C,<Branch>` or
+ *   `T,Z,<BoardSize>` (frozen puzzles), followed by played, wins, best time ([NO_VALUE] before the first
+ *   win), sum of winning times, current streak and best streak;
  * - games, oldest first: `G,<finishedAt>,<won 1/0>,<timeMillis>,<livesLost>,<hintsUsed>`, followed by
- *   `F,<BoardSize>,<seed>,<rooms>,<walls 1/0>` for a free game or `L,<level id>` for a campaign level.
- *   A free game built with another [GameMode.Free.generator] than [FreeGameSpec.GENERATOR_ORIGINAL]
- *   has that version as one more field, `F,<BoardSize>,<seed>,<rooms>,<walls 1/0>,<generator>`.
+ *   `F,<BoardSize>,<seed>,<rooms>,<walls 1/0>` for a free game, `E` and the same fields for a free game
+ *   of the "Esencja" mode, `L,<level id>` for a campaign level or `Z,<BoardSize>,<seed>,<walls 1/0>` for
+ *   a frozen puzzle. A free game (`F` or `E`) built with another [GameMode.Free.generator] than
+ *   [FreeGameSpec.GENERATOR_ORIGINAL] has that version as one more field,
+ *   `F,<BoardSize>,<seed>,<rooms>,<walls 1/0>,<generator>`.
+ * A version that does not know the tag `E` or `Z` skips those entries, so the modes never mix.
  */
 class GameStats private constructor(
     val history: List<GameRecord>,
@@ -148,7 +171,13 @@ class GameStats private constructor(
 
     fun totals(size: BoardSize): StatsTotals = totals(StatsKey.FreeSize(size))
 
+    /** Totals of the "Esencja" games of [size]. */
+    fun essenceTotals(size: BoardSize): StatsTotals = totals(StatsKey.EssenceSize(size))
+
     fun totals(branch: Branch): StatsTotals = totals(StatsKey.CampaignBranch(branch))
+
+    /** Totals of the frozen puzzles of [size]. */
+    fun frozenTotals(size: BoardSize): StatsTotals = totals(StatsKey.FrozenSize(size))
 
     /** Statistics with [game] added at the end: its key's totals grow, and the oldest game beyond [MAX_HISTORY] drops out. */
     fun add(game: GameRecord): GameStats {
@@ -240,8 +269,10 @@ class GameStats private constructor(
         private const val TOTALS_TAG = "T"
         private const val GAME_TAG = "G"
         private const val FREE_TAG = "F"
+        private const val ESSENCE_TAG = "E"
         private const val CAMPAIGN_TAG = "C"
         private const val LEVEL_TAG = "L"
+        private const val FROZEN_TAG = "Z"
 
         val EMPTY = GameStats(emptyList(), emptyMap())
 
@@ -293,7 +324,9 @@ class GameStats private constructor(
 
         private fun parseKey(kind: String, name: String): StatsKey? = when (kind) {
             FREE_TAG -> sizeNamed(name)?.let { StatsKey.FreeSize(it) }
+            ESSENCE_TAG -> sizeNamed(name)?.let { StatsKey.EssenceSize(it) }
             CAMPAIGN_TAG -> Branch.values().firstOrNull { it.name == name }?.let { StatsKey.CampaignBranch(it) }
+            FROZEN_TAG -> sizeNamed(name)?.let { StatsKey.FrozenSize(it) }
             else -> null
         }
 
@@ -311,16 +344,19 @@ class GameStats private constructor(
 
         /**
          * [mode] as the fields [serialize] writes for it: `F,<BoardSize>,<seed>,<rooms>,<walls 1/0>` for a
-         * free game, followed by `<generator>` unless it is [FreeGameSpec.GENERATOR_ORIGINAL], `L,<level id>`
-         * for a campaign level. [GameSnapshot] stores its board the same way.
+         * free game (`E` in place of `F` for a game of the "Esencja" mode), followed by `<generator>` unless it is [FreeGameSpec.GENERATOR_ORIGINAL], `L,<level id>`
+         * for a campaign level, `Z,<BoardSize>,<seed>,<walls 1/0>` for a frozen puzzle. [GameSnapshot]
+         * stores its board the same way.
          */
         internal fun modeFields(mode: GameMode): List<Any> = when (mode) {
             is GameMode.Free -> {
-                val head = listOf(FREE_TAG, mode.size.name, mode.seed, mode.rooms, flag(mode.walls))
+                val tag = if (mode.essence) ESSENCE_TAG else FREE_TAG
+                val head = listOf(tag, mode.size.name, mode.seed, mode.rooms, flag(mode.walls))
                 // The original generator writes no version field, so such games read as before it existed.
                 if (mode.generator == FreeGameSpec.GENERATOR_ORIGINAL) head else head + mode.generator
             }
             is GameMode.Level -> listOf(LEVEL_TAG, mode.levelId)
+            is GameMode.Frozen -> listOf(FROZEN_TAG, mode.size.name, mode.seed, flag(mode.walls))
         }
 
         /**
@@ -331,7 +367,7 @@ class GameStats private constructor(
          */
         internal fun parseMode(fields: List<String>): GameMode? {
             return when (fields.firstOrNull()) {
-                FREE_TAG -> {
+                FREE_TAG, ESSENCE_TAG -> {
                     if (fields.size != 5 && fields.size != 6) return null
                     val size = sizeNamed(fields[1]) ?: return null
                     val seed = fields[2].toLongOrNull() ?: return null
@@ -344,11 +380,18 @@ class GameStats private constructor(
                         FreeGameSpec.GENERATOR_ORIGINAL
                     }
                     if (generator !in FreeGameSpec.GENERATOR_ORIGINAL..FreeGameSpec.CURRENT_GENERATOR) return null
-                    GameMode.Free(size, seed, rooms, walls, generator)
+                    GameMode.Free(size, seed, rooms, walls, generator, essence = fields[0] == ESSENCE_TAG)
                 }
                 LEVEL_TAG -> {
                     if (fields.size != 2 || Campaign.byId(fields[1]) == null) return null
                     GameMode.Level(fields[1])
+                }
+                FROZEN_TAG -> {
+                    if (fields.size != 4) return null
+                    val size = sizeNamed(fields[1]) ?: return null
+                    val seed = fields[2].toLongOrNull() ?: return null
+                    val walls = parseFlag(fields[3]) ?: return null
+                    GameMode.Frozen(size, seed, walls)
                 }
                 else -> null
             }
@@ -368,18 +411,27 @@ class GameStats private constructor(
 
         private fun keyKind(key: StatsKey): String = when (key) {
             is StatsKey.FreeSize -> FREE_TAG
+            is StatsKey.EssenceSize -> ESSENCE_TAG
             is StatsKey.CampaignBranch -> CAMPAIGN_TAG
+            is StatsKey.FrozenSize -> FROZEN_TAG
         }
 
         private fun keyName(key: StatsKey): String = when (key) {
             is StatsKey.FreeSize -> key.size.name
+            is StatsKey.EssenceSize -> key.size.name
             is StatsKey.CampaignBranch -> key.branch.name
+            is StatsKey.FrozenSize -> key.size.name
         }
 
-        /** Free sizes first, then campaign branches, each in enum order, so [serialize] is stable. */
+        /**
+         * Free sizes first, then campaign branches, then frozen sizes, then the "Esencja" sizes, each in
+         * enum order, so [serialize] is stable.
+         */
         private fun keyOrder(key: StatsKey): Int = when (key) {
             is StatsKey.FreeSize -> key.size.ordinal
             is StatsKey.CampaignBranch -> BoardSize.values().size + key.branch.ordinal
+            is StatsKey.FrozenSize -> BoardSize.values().size + Branch.values().size + key.size.ordinal
+            is StatsKey.EssenceSize -> 2 * BoardSize.values().size + Branch.values().size + key.size.ordinal
         }
     }
 }

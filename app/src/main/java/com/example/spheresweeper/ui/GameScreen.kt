@@ -209,6 +209,21 @@ fun GameScreen(vm: GameViewModel) {
             )
         }
 
+        // In a zombie pursuit the advantage over the horde shows, also after the end: in portrait below
+        // the menu button, in the corner the round ball leaves free; in landscape between the HUD columns.
+        if (config is GameConfig.Zombie && board != null) {
+            ZombieAdvantageBar(
+                vm = vm,
+                modifier = Modifier
+                    .align(if (landscape) Alignment.TopCenter else Alignment.TopStart)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(
+                        start = if (landscape) 0.dp else HUD_EDGE_PADDING,
+                        top = if (landscape) ZOMBIE_BAR_TOP_LANDSCAPE else HUD_ROW_HEIGHT,
+                    ),
+            )
+        }
+
         // In a war the points of each move show for a moment below the HUD.
         if (match?.mode == MatchMode.WAR && board != null) {
             MatchPointsPop(
@@ -277,6 +292,16 @@ fun GameScreen(vm: GameViewModel) {
                     firstScore = shown.firstScore,
                     secondScore = shown.secondScore,
                     unownedMines = shown.unownedMines,
+                    compact = landscape,
+                    onPlayAgain = { vm.restart() },
+                    onMenu = { vm.backToMenu() },
+                )
+                is GameResult.Zombie -> ZombieResultCard(
+                    won = shown.won,
+                    overrun = shown.overrun,
+                    level = shown.level,
+                    nextLevel = shown.nextLevel,
+                    timeMillis = shown.timeMillis,
                     compact = landscape,
                     onPlayAgain = { vm.restart() },
                     onMenu = { vm.backToMenu() },
@@ -550,6 +575,9 @@ private const val POINTS_POP_MILLIS = 1100L
 
 /** Distance of the points of a war move from the top of the safe area, below the HUD row. */
 private val POINTS_POP_TOP = 76.dp
+
+/** Distance of the zombie advantage bar from the top of the safe area in landscape, between the HUD columns. */
+private val ZOMBIE_BAR_TOP_LANDSCAPE = 8.dp
 
 /** Taps on the handoff panel are ignored this long after it appears. */
 private const val HANDOFF_ARM_MILLIS = 500L
@@ -870,8 +898,10 @@ private fun hintText(vm: GameViewModel): String {
     } else {
         stringResource(if (vm.flagByLongPress) R.string.hint_long_press else R.string.hint_double_tap)
     }
-    if (BoardFeature.FAR !in vm.boardFeatures) return controls
-    return "$controls · ${stringResource(R.string.hint_far_scope)}"
+    // A frozen puzzle names its rule first: no number ever appears after the start.
+    val rules = if (vm.config is GameConfig.Frozen) "${stringResource(R.string.frozen_hint)} · $controls" else controls
+    if (BoardFeature.FAR !in vm.boardFeatures) return rules
+    return "$rules · ${stringResource(R.string.hint_far_scope)}"
 }
 
 /** "Walls · 7/20": branch name and the level's place in it. */
@@ -988,6 +1018,17 @@ private fun SphereView(
         }
     }
 
+    // Frame ticks while the cells of the last autopilot run ("Esencja" mode) glow.
+    val autopilotMarks = vm.autopilotMarks
+    LaunchedEffect(autopilotMarks) {
+        if (autopilotMarks != null) {
+            while (System.nanoTime() < autopilotMarks.endNanos) {
+                withFrameNanos { animTick++ }
+            }
+            animTick++
+        }
+    }
+
     Canvas(
         modifier
             .graphicsLayer { }
@@ -1010,6 +1051,8 @@ private fun SphereView(
             layout = vm.layout,
             highlightCell = vm.highlightCell,
             match = vm.match,
+            autopilotMarks = vm.autopilotMarks,
+            zombie = vm.zombie,
         )
     }
 }
@@ -1040,6 +1083,24 @@ private fun HintPill(vm: GameViewModel) {
 }
 
 /**
+ * Switches the autopilot of the "Esencja" mode on and off during a free game ([GameViewModel.toggleAutopilot]).
+ * On, it glows in the accent colour with a filled bolt; off, it is drawn in the secondary text colour
+ * with an outlined bolt.
+ */
+@Composable
+private fun AutopilotButton(vm: GameViewModel, modifier: Modifier = Modifier) {
+    val on = vm.essence
+    val colors = themeColors
+    GlowIconButton(
+        onClick = { vm.toggleAutopilot() },
+        contentDescription = stringResource(if (on) R.string.action_autopilot_off else R.string.action_autopilot_on),
+        modifier = modifier,
+        accent = if (on) colors.primary else colors.textSecondary,
+        icon = { drawAutopilotIcon(it, on) },
+    )
+}
+
+/**
  * Buttons and counters around the ball. [onExit] and [onRestart] run for the menu and restart buttons;
  * during a match they ask for confirmation first.
  */
@@ -1054,8 +1115,11 @@ private fun Hud(vm: GameViewModel, landscape: Boolean, onExit: () -> Unit, onRes
     val helpDescription = stringResource(R.string.action_feature_help)
     val colors = themeColors
     val questionIcon = remember { QuestionIcon() }
-    // Boards with plain numbers and flags only have nothing to explain beyond the help line.
-    val showHelp = vm.board != null && vm.boardFeatures.isNotEmpty()
+    // Boards with plain numbers and flags only have nothing to explain beyond the help line. In a
+    // zombie pursuit the button goes away with the first move, since the cards would stop the horde.
+    val showHelp = vm.featureHelpAvailable
+    // Free games of the sizes with the "Esencja" mode can switch the autopilot at any moment.
+    val showAutopilot = vm.board != null && vm.autopilotAvailable
 
     val menuButton: @Composable () -> Unit = {
         GlowIconButton(
@@ -1131,12 +1195,15 @@ private fun Hud(vm: GameViewModel, landscape: Boolean, onExit: () -> Unit, onRes
                 restartButton()
                 secondPill()
                 if (vm.config.hints > 0) HintPill(vm)
+                if (showAutopilot) AutopilotButton(vm)
                 if (showHelp) helpButton(Modifier)
             }
         }
     } else {
         // The top row has no room for a fifth control on a 360 dp screen, so the help button sits just
-        // below the restart button, in the corner the round ball leaves free.
+        // below the restart button, in the corner the round ball leaves free. The autopilot button takes
+        // the opposite corner, below the menu button: the hint pill shows only after the first move, in
+        // the bottom band, while the autopilot can be switched from the start.
         Box(
             Modifier
                 .fillMaxSize()
@@ -1161,6 +1228,14 @@ private fun Hud(vm: GameViewModel, landscape: Boolean, onExit: () -> Unit, onRes
                     Modifier
                         .align(Alignment.TopEnd)
                         .padding(top = HUD_ROW_HEIGHT, end = 16.dp),
+                )
+            }
+            if (showAutopilot) {
+                AutopilotButton(
+                    vm,
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .padding(top = HUD_ROW_HEIGHT, start = 16.dp),
                 )
             }
         }

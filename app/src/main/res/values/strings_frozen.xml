@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="frozen_section">Łamigłówka</string>
+    <string name="frozen_title">Zastygła kula</string>
+    <string name="frozen_card_subtitle">Wszystkie liczby widać od początku i żadna nowa się nie pojawi.</string>
+    <string name="frozen_rules">Wskaż każde zakryte pole: flaga to mina, odkrycie to pole bezpieczne. Odkryte pole nie pokazuje liczby, tylko kreskę. Liczby, które widzisz, zawsze wystarczą, żeby wszystko wywnioskować bez zgadywania. Mina zabiera życie jak w wolnej grze. Ściany jak w wolnej grze, bez pokoi i kłódek.</string>
+    <string name="frozen_size">Plansza</string>
+    <string name="frozen_start">Zagraj</string>
+    <string name="frozen_hint">Zastygła kula: nowe liczby się nie pojawią</string>
+    <string name="how_to_frozen_title">Zastygła kula</string>
+    <string name="how_to_frozen">To łamigłówka w stylu Hexcells. Od początku widać wszystkie liczby, jakie dostaniesz, i żadna nowa się nie pojawi. Każde zakryte pole wskaż jako minę flagą albo jako pole bezpieczne odkryciem. Odkryte pole pokazuje kreskę zamiast liczby i niczego nie odkrywa wokół siebie. Pole odkryte z liczbą 0 nie ma kreski. Licznik min i widoczne liczby zawsze wystarczą, żeby rozwiązać całą kulę samą logiką. Trafiona mina zabiera życie, a wygrywasz, gdy odkryjesz wszystkie bezpieczne pola. Zastygła kula ma własne statystyki i rekordy.</string>
+    <string name="stats_frozen_section">Zastygła kula</string>
+</resources>

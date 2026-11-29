@@ -66,7 +66,9 @@ data class SnapshotMatch(
  *
  * The board itself is not stored: boards are rebuilt from what fixes them, [mode], in the form of
  * [GameStats.modeFields]. A free game and a match keep the seed, rooms, walls and generator version of
- * their [FreeGameSpec] ([freeGameSpec]); a campaign level keeps its id. [fingerprint] ([fingerprint] of the
+ * their [FreeGameSpec] ([freeGameSpec]), a free game also whether it is an Essence game
+ * ([GameMode.Free.essence]); a frozen puzzle keeps its [FrozenSpec] and a campaign level its id. The moves
+ * of the Essence autopilot are stored like the player's. [fingerprint] ([fingerprint] of the
  * board) tells whether the rebuilt board is the one played, so a board that a later app version builds
  * differently is never continued. The player's state comes back by replaying [moves] on the rebuilt
  * board, in order ([replayOn]): every reveal, flag, chord, claim and auto claim, which also gives back
@@ -98,7 +100,7 @@ data class GameSnapshot(
     val view: SnapshotView,
 ) {
     init {
-        require(match == null || mode is GameMode.Free) { "a match is played on a free-game board" }
+        require(match == null || (mode is GameMode.Free && !mode.essence)) { "a match is played on a free-game board" }
         require(hintsLeft >= 0) { "negative hints left $hintsLeft" }
         require(elapsedMillis >= 0L) { "negative elapsed time $elapsedMillis" }
     }
@@ -234,7 +236,8 @@ data class GameSnapshot(
          * and any damage: a missing, repeated or unknown entry, a wrong field count, a field that is not
          * a number or out of range, an unknown board size, level id, match mode or move tag, a move that
          * does not belong to the kind of game, more than [MAX_MOVES] moves, a view that is not finite or
-         * has no length, or a match on a campaign level.
+         * has no length, or a match on anything but a plain free-game board (a campaign level, a frozen
+         * puzzle or an Essence game).
          */
         fun parse(text: String?): GameSnapshot? {
             if (text.isNullOrBlank()) return null
@@ -296,7 +299,7 @@ data class GameSnapshot(
                 SnapshotMatch(matchMode, perTurn, handoff, playerViews.toList())
             }
             if (match == null && playerViews.isNotEmpty()) return null
-            if (match != null && mode !is GameMode.Free) return null
+            if (match != null && (mode !is GameMode.Free || mode.essence)) return null
             val allowed = if (match != null) MATCH_ACTIONS else SINGLE_ACTIONS
             if (moves.any { it.action !in allowed }) return null
             val hintsLeft = state[1].toIntOrNull() ?: return null

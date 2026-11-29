@@ -8,11 +8,12 @@ object LineCells {
         layout.linePath(cell).count(isMine)
 
     /**
-     * True when [cell] is a line cell whose empty row the player can already see: it is revealed, its
-     * lock (if any) is open and its number, the mines of its row, is 0. Such a line keeps its 0 and
-     * arrow but gets no row line, as there is no mine along it to point at. While the lock is closed
-     * the number is hidden, so this stays false and the line looks like any other.
+     * True when [cell] is a line cell whose empty row the player can already see: it is revealed, it
+     * shows its number ([MinesweeperBoard.showsNumber]: its lock, if any, is open and it is not a silent
+     * cell of a frozen puzzle) and that number, the mines of its row, is 0. Such a line keeps its 0 and
+     * arrow but gets no row line, as there is no mine along it to point at. While the number is hidden,
+     * by a closed lock or because the cell is silent, this stays false, so nothing tells a 0 apart.
      */
     fun showsEmptyRow(layout: BoardLayout, board: MinesweeperBoard, cell: Int): Boolean =
-        layout.isLine(cell) && board.isRevealed(cell) && board.isLockOpen(cell) && board.adjacentMines(cell) == 0
+        layout.isLine(cell) && board.isRevealed(cell) && board.showsNumber(cell) && board.adjacentMines(cell) == 0
 }

@@ -6,14 +6,15 @@ package com.example.spheresweeper.logic
  *
  * Every field is optional: null (or an empty [bestTimes]) means the backup does not carry it.
  * [campaignProgress] holds the text of [CampaignProgress.serialize] and [gameStats] the text of
- * [GameStats.serialize]; [themeId] is the identifier of a theme, unchecked here.
+ * [GameStats.serialize]; [themeId] is the identifier of a theme, unchecked here. [zombieProgress] holds
+ * the text of [ZombieProgress.serialize]; backups written before the zombie pursuit have none.
  *
  * File format, version [VERSION]: UTF-8 text, one entry per line. The first line is [HEADER], then
  * `key=value` lines in any order:
  * - `version=1` (required);
  * - `best.<BoardSize name>=<milliseconds>` for each board size with a best time;
  * - `campaign=`, `stats=`, `theme=`, `flagByLongPress=`, `haptics=`, `randomWalls=`, `matchSize=`,
- *   `matchMovesPerTurn=`, `matchMode=`.
+ *   `matchMovesPerTurn=`, `matchMode=`, `zombie=`.
  *
  * A value runs from the first `=` to the end of the line. In it `%`, line breaks and other control
  * characters are written as `%XX` (two upper-case hex digits of the character code), so values of any
@@ -30,6 +31,7 @@ data class SaveBackup(
     val matchSize: BoardSize? = null,
     val matchMovesPerTurn: Int? = null,
     val matchMode: MatchMode? = null,
+    val zombieProgress: String? = null,
 ) {
 
     /** The backup as file text in the format described on [SaveBackup]; fields that are null are left out. */
@@ -53,6 +55,7 @@ data class SaveBackup(
         put(KEY_MATCH_SIZE, matchSize?.name)
         put(KEY_MATCH_MOVES, matchMovesPerTurn)
         put(KEY_MATCH_MODE, matchMode?.name)
+        put(KEY_ZOMBIE, zombieProgress)
         return lines.joinToString("\n", postfix = "\n")
     }
 
@@ -74,6 +77,7 @@ data class SaveBackup(
         private const val KEY_MATCH_SIZE = "matchSize"
         private const val KEY_MATCH_MOVES = "matchMovesPerTurn"
         private const val KEY_MATCH_MODE = "matchMode"
+        private const val KEY_ZOMBIE = "zombie"
 
         private const val HEX = "0123456789ABCDEF"
 
@@ -120,6 +124,7 @@ data class SaveBackup(
                 matchSize = values[KEY_MATCH_SIZE]?.trim()?.let { name -> BoardSize.values().firstOrNull { it.name == name } },
                 matchMovesPerTurn = values[KEY_MATCH_MOVES]?.trim()?.toIntOrNull(),
                 matchMode = values[KEY_MATCH_MODE]?.trim()?.let { name -> MatchMode.values().firstOrNull { it.name == name } },
+                zombieProgress = values[KEY_ZOMBIE],
             )
         }
 
@@ -131,6 +136,7 @@ data class SaveBackup(
          *   current ones on a tie; the game histories are not combined. A free-size best time in them
          *   drops to the merged best time of that size when that one is shorter, so the statistics and
          *   the menu show the same record;
+         * - zombie pursuit: per size as in [ZombieProgress.merge];
          * - settings: the imported value, or the current one where the backup has none.
          */
         fun merge(current: SaveBackup, imported: SaveBackup): SaveBackup {
@@ -154,6 +160,7 @@ data class SaveBackup(
                 matchSize = imported.matchSize ?: current.matchSize,
                 matchMovesPerTurn = imported.matchMovesPerTurn ?: current.matchMovesPerTurn,
                 matchMode = imported.matchMode ?: current.matchMode,
+                zombieProgress = ZombieProgress.merge(current.zombieProgress, imported.zombieProgress),
             )
         }
 
@@ -191,7 +198,8 @@ data class SaveBackup(
         /** Games played over every statistics key of [text], 0 for null or unreadable text. */
         private fun gamesPlayed(text: String?): Long {
             val stats = GameStats.parse(text)
-            val keys = BoardSize.values().map { StatsKey.FreeSize(it) } + Branch.values().map { StatsKey.CampaignBranch(it) }
+            val keys = BoardSize.values().map { StatsKey.FreeSize(it) } + Branch.values().map { StatsKey.CampaignBranch(it) } +
+                BoardSize.values().map { StatsKey.FrozenSize(it) } + BoardSize.values().map { StatsKey.EssenceSize(it) }
             return keys.sumOf { stats.totals(it).played.toLong() }
         }
 

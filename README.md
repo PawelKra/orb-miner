@@ -69,9 +69,39 @@ Gra zapisuje najlepszy czas dla każdego rozmiaru planszy.
 
 ## Pomoc w grze
 
-Ekran „Jak grać” w menu opisuje cel gry, każdy typ pola z rysunkiem i zasady obu trybów gry dla dwóch graczy.
+Ekran „Jak grać” w menu opisuje cel gry, każdy typ pola z rysunkiem oraz zasady Esencji, obu trybów gry dla dwóch graczy, Zastygłej kuli i Pogoni.
 Karty typów pól nie otwierają się same: przycisk „?” w czasie gry otwiera po kolei karty wszystkich typów pól bieżącej planszy, z tym samym rysunkiem i opisem co ekran „Jak grać”.
 Gdy karta jest otwarta, zegar stoi, a kula nie przyjmuje ruchów. Na planszy z samymi liczbami i flagami przycisku nie ma.
+
+## Esencja
+
+Esencja to wolna gra z autopilotem. Po instalacji autopilot jest wyłączony.
+Przełącznik w menu, pod listą plansz, ustala, czy nowa gra startuje z autopilotem.
+W trakcie gry przełączasz go przyciskiem z błyskawicą: w pionie pod przyciskiem menu, w poziomie obok przycisku podpowiedzi.
+Wyłączony autopilot nie robi już żadnego ruchu. Włączony od razu działa wokół Twojego ostatniego ruchu.
+Gra zapamiętuje ostatni wybór, z menu albo z gry.
+
+Autopilot robi za Ciebie ruchy, które wynikają z jednej liczby:
+
+1. Gdy liczba ma wokół tyle zakrytych pól, ile min jej brakuje, autopilot stawia na nich flagi.
+2. Gdy liczba ma już wszystkie swoje miny, autopilot odkrywa resztę pól w jej zasięgu.
+
+Autopilot działa lokalnie: flaguje i odkrywa tylko pola najwyżej 3 kroki od Twojego ostatniego ruchu (stała `Autopilot.ESSENCE_RADIUS`).
+Przed pierwszym ruchem liczy kroki od pola startowego.
+Krok prowadzi na sąsiednie pole tak, jak widzisz to na kuli (`BoardLayout.links`): ściana blokuje krok, para portali to jeden krok, ocean nie prowadzi nigdzie.
+Liczba, która rozstrzyga ruch, może leżeć dalej, a zero może się rozlać poza zasięg jak przy każdym odkryciu.
+Ruchy autopilota mogą umożliwić kolejne. Autopilot robi je od razu, ale wciąż tylko w zasięgu liczonym od Twojego ostatniego ruchu.
+Pola, które zmienił, przez chwilę świecą.
+Tobie zostają ruchy dalej od Ciebie i te, które wymagają dwóch liczb albo licznika min.
+Twoją flagę autopilot bierze pod uwagę tylko wtedy, gdy odkryte liczby i licznik min jej dowodzą. Błędna flaga nigdy nie prowadzi go na minę.
+
+Gra, która startuje z włączonym autopilotem, dostaje zwykłą planszę wolnej gry wybraną z kilku losowań.
+Gra wybiera tę, która zostawia Ci najwięcej ruchów niewynikających z jednej liczby, i szuka najwyżej około 0,3 s.
+Na planszy Tiny autopilot rozwiązuje prawie każdą planszę sam, więc Esencja jej nie oferuje.
+
+Gra, w której autopilot był włączony choć przez chwilę, trafia do osobnych rekordów i osobnego działu statystyk Esencji.
+Gra z autopilotem wyłączonym od początku do końca liczy się jak zwykła wolna gra.
+Autopilot i wybór planszy leżą w `logic/Autopilot.kt` i `logic/EssenceGame.kt`.
 
 ## Rozmiary planszy
 
@@ -113,6 +143,55 @@ Za poziom dostajesz do 3 gwiazdek: 1 za wygraną, 1 za grę bez utraty życia i 
 Gra zapamiętuje najlepszy wynik każdego poziomu, a słabsza powtórka go nie obniża.
 Mapa pokazuje gwiazdki pod każdym poziomem. Pulsująca poświata wskazuje w każdej gałęzi następny poziom do zagrania.
 Parametry poziomów zmienisz w tabeli `Campaign.TUNING` w pliku `app/src/main/java/com/example/spheresweeper/logic/Campaign.kt`.
+
+## Zastygła kula
+
+Zastygła kula to łamigłówka w stylu Hexcells i Tametsi. Wybierzesz ją w menu, w sekcji „Łamigłówka”.
+
+1. Od startu widzisz wszystkie liczby, jakie dostaniesz. Żadna nowa liczba się nie pojawi.
+2. Każde zakryte pole wskazujesz flagą jako minę albo odkrywasz jako pole bezpieczne.
+3. Odkryte pole pokazuje kreskę zamiast liczby i niczego nie odkrywa wokół siebie. Pole z liczbą 0 nie ma kreski.
+4. Trafiona mina zabiera życie jak w wolnej grze. Wygrywasz, gdy odkryjesz wszystkie bezpieczne pola.
+
+Plansza ma rozmiar, miny, życia, podpowiedzi, pola dalekiego zasięgu, pola liniowe i przeskoki jak wolna gra.
+Ściany zależą od tego samego przełącznika co w wolnej grze. Zastygła kula nie ma pokoi, kłódek ani oceanu.
+
+Generator najpierw buduje planszę bez zgadywania i pokazuje liczby wszystkich bezpiecznych pól.
+Potem ukrywa liczby w losowej kolejności, dopóki solwer (program, który rozwiązuje planszę tymi samymi regułami co gracz) wciąż rozwiązuje całą kulę z pozostałych liczb i licznika min.
+Każda liczba, która zostaje, jest potrzebna: bez niej solwer by utknął. Zostaje zwykle od 34 do 40% liczb.
+
+Zastygła kula ma własne statystyki i rekordy dla każdego rozmiaru. Nie mieszają się z wolną grą.
+Kod generatora leży w pliku `app/src/main/java/com/example/spheresweeper/logic/FrozenPuzzle.kt`.
+
+## Zombi — Pogoń
+
+Pogoń to wolna gra, w której horda zombi zjada odkryte pola. Wybierzesz ją w menu, w sekcji „Pogoń”, razem z rozmiarem planszy.
+
+1. Horda rusza z pola startowego 15 s po Twoim pierwszym ruchu (stała `ZombieTrail.START_DELAY_MILLIS`).
+2. Zjada odkryte pola jedno po drugim, wszerz od pola startowego. Ściany ją zatrzymują, przeskoki przenoszą.
+3. Zero zjada najszybciej, liczbę wolniej, a liczbę z oflagowanymi wszystkimi minami najwolniej. Błędna flaga hordy nie spowalnia.
+4. Zakrytych pól nie zjada. Gdy nie ma już czego jeść, powoli przechodzi przez zakryte pola obok siebie.
+5. Przegrywasz, gdy horda zje ostatnie odkryte pole, przy którym coś jeszcze możesz zrobić. Wygrywasz jak w wolnej grze.
+6. Każda podpowiedź przyspiesza hordę.
+
+Horda niczego na planszy nie zmienia: zjedzone pole zachowuje liczbę i wciąż możesz na nim grać.
+Zjedzone pola mają zielonkawy odcień. Gdy czoło hordy jest po drugiej stronie kuli, strzałka przy brzegu kuli pokazuje, gdzie je szukać.
+Pasek pod przyciskiem menu (w poziomie: u góry, między kolumnami przycisków) pokazuje, ile sekund przewagi Ci zostało, jeśli nic nie odkryjesz.
+
+Każdy rozmiar ma własny poziom od 1 do 10. Pierwsza gra ma poziom 3.
+Wygrana podnosi poziom o jeden, przegrana go obniża. Wyjście z gry w toku albo jej restart po pierwszym ruchu liczy się jako przegrana.
+Prędkość hordy zależy od poziomu i od Twojego tempa: mediany z ostatnich 10 wygranych wolnych gier tego rozmiaru, bez gier Esencji (`ZombiePace`).
+Pogoń nie trafia do statystyk ani rekordów czasu. Jej poziomy trafiają do kopii wyników w pliku.
+
+Horda biegnie na zegarze gry. Stoi przed pierwszym ruchem, gdy aplikacja jest w tle i gdy otwarte są karty typów pól.
+Dlatego przycisk „?” znika po Twoim pierwszym ruchu.
+Kod hordy i poziomów leży w plikach `logic/ZombieTrail.kt` i `logic/ZombieProgress.kt`.
+
+## Gra przerwana przez system
+
+Gdy system zamknie aplikację w tle, gra wraca przy następnym starcie tam, gdzie ją zostawiłeś.
+Dotyczy to wolnej gry, Esencji (razem z ruchami autopilota), Zastygłej kuli, poziomów kampanii i gry dla dwóch graczy.
+Pogoń nie wraca: horda biegnie na zegarze, którego zapis nie odtworzy wiernie. Taka przerwana gra nie liczy się ani jako wygrana, ani jako przegrana.
 
 ## Motywy
 
