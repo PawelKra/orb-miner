@@ -151,8 +151,9 @@ class ZombieProgress private constructor(private val records: Map<BoardSize, Zom
  * Speed of the horde, fitted to the player's pace in free games.
  *
  * Pace P is seconds per safe cell (the cells of a size less its mines): the median over the last
- * [SAMPLE_GAMES] won free games of the size in [GameStats.history], Essence games left out. Without such
- * games it is the mean winning time of the size ([StatsTotals.averageWinMillis]) per safe cell, then the
+ * [SAMPLE_GAMES] won free games of the size in [GameStats.history], Essence games and hard boards
+ * ([GameMode.Free.hardness] above 0) left out. Without such games it is the mean winning time of the
+ * plain boards of the size ([StatsTotals.averageWinMillis]) per safe cell, then the
  * pace of the nearest size that has one (the smaller one first on a tie), and finally
  * [DEFAULT_SECONDS_PER_CELL]. It is kept within [MIN_SECONDS_PER_CELL]..[MAX_SECONDS_PER_CELL].
  *
@@ -205,10 +206,15 @@ object ZombiePace {
     private fun paceOf(stats: GameStats, size: BoardSize): Double? {
         val cells = safeCells(size).toDouble()
         val times = stats.history
-            // Essence games are played partly by the autopilot, so they do not show the player's own pace.
-            .filter { it.won && (it.mode as? GameMode.Free)?.takeIf { mode -> !mode.essence }?.size == size }
+            // Essence games are played partly by the autopilot, so they do not show the player's own pace,
+            // and hard boards take longer per cell than the plain boards of the pursuit.
+            .filter { game ->
+                val mode = game.mode as? GameMode.Free
+                game.won && game.timeMillis != null && mode != null && !mode.essence && mode.hardness == 0 &&
+                    mode.size == size
+            }
             .takeLast(SAMPLE_GAMES)
-            .map { it.timeMillis / 1000.0 / cells }
+            .map { (it.timeMillis ?: 0L) / 1000.0 / cells }
         if (times.isNotEmpty()) return median(times)
         val average = stats.totals(size).averageWinMillis ?: return null
         return average / 1000.0 / cells

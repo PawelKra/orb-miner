@@ -271,6 +271,7 @@ fun GameScreen(vm: GameViewModel) {
                     timeMillis = shown.timeMillis,
                     newBest = shown.newBest,
                     bestMillis = shown.bestMillis,
+                    hardness = shown.hardness,
                     compact = landscape,
                     onPlayAgain = { vm.restart() },
                     onMenu = { vm.backToMenu() },
@@ -1242,12 +1243,17 @@ private fun Hud(vm: GameViewModel, landscape: Boolean, onExit: () -> Unit, onRes
     }
 }
 
+/**
+ * Result of a free game or a frozen puzzle: the time, a new best time or the best so far, and the board
+ * hardness ([hardness], [hardnessNameRes]) when the board was not a plain one.
+ */
 @Composable
 private fun ResultCard(
     won: Boolean,
     timeMillis: Long,
     newBest: Boolean,
     bestMillis: Long?,
+    hardness: Int,
     compact: Boolean,
     onPlayAgain: () -> Unit,
     onMenu: () -> Unit,
@@ -1277,6 +1283,14 @@ private fun ResultCard(
             color = colors.textSecondary,
             textAlign = TextAlign.Center,
         )
+        if (hardness > 0) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.result_hardness, stringResource(hardnessNameRes(hardness))),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.textSecondary,
+            )
+        }
         Spacer(Modifier.height(10.dp))
         Text(
             text = stringResource(R.string.result_time, formatDuration(timeMillis)),

@@ -4,7 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
+import java.util.concurrent.CancellationException
 import kotlin.random.Random
 
 /** Boards of the "Esencja" mode and its statistics, kept apart from ordinary free games. */
@@ -48,6 +50,123 @@ class EssenceGameTest {
         val game = EssenceGame.draw(geometry(size), size, walls = true, seeds = Random(5L), budgetNanos = 0L, clock = { calls++.toLong() })
         assertEquals(GameStatus.PLAYING, game.board.status)
         assertTrue(EssenceGame.playerMoves(game.board) >= 1)
+    }
+
+    @Test
+    fun aDrawThatRunsTooLongIsGivenUpForAnotherSeed() {
+        val size = BoardSize.MEDIUM
+        val budget = 1_000L
+        // With these seeds the first draw already leaves the target, so it is picked when time stands still.
+        val firstSeed = Random(5L).nextLong()
+        val still = EssenceGame.draw(geometry(size), size, walls = true, seeds = Random(5L), budgetNanos = budget, clock = { 0L })
+        assertEquals(firstSeed, still.spec.seed)
+        // The first draw has begun when time jumps past half the budget: it is given up, the next one ends.
+        var readings = 0
+        val clock = { if (readings++ < 3) 0L else budget * 6 / 10 }
+        val game = EssenceGame.draw(geometry(size), size, walls = true, seeds = Random(5L), budgetNanos = budget, clock = clock)
+        assertEquals(GameStatus.PLAYING, game.board.status)
+        assertTrue("the first seed was given up", game.spec.seed != firstSeed)
+        // The game is an ordinary free game of its spec.
+        val rebuilt = FreeGame.build(game.spec, geometry(size))
+        assertEquals(rebuilt.start, game.start)
+        assertEquals(rebuilt.mines.toList(), game.mines.toList())
+        assertTrue(EssenceGame.playerMoves(game.board) >= 1)
+    }
+
+    @Test
+    fun aCancelEndsTheSearchWhileTimeRunsFast() {
+        val size = BoardSize.LARGE
+        for (afterCalls in listOf(1, 3, 8)) {
+            var calls = 0
+            var clockReadings = 0L
+            try {
+                // Time runs fast, so draws are also given up: the player's cancel must still end the search.
+                EssenceGame.draw(
+                    geometry(size), size, walls = true, seeds = Random(7L), budgetNanos = 100L,
+                    clock = { clockReadings++ * 10 }, cancelled = { calls++ >= afterCalls },
+                )
+                fail("cancel after $afterCalls calls was ignored")
+            } catch (e: CancellationException) {
+                // Expected.
+            }
+        }
+    }
+
+    @Test
+    fun aHardDrawIsAnOrdinaryHardGameThatLeavesTheTarget() {
+        for (size in listOf(BoardSize.SMALL, BoardSize.MEDIUM, BoardSize.LARGE)) {
+            for (hardness in 1..BoardSize.HARD_LEVELS) {
+                for (walls in listOf(true, false)) {
+                    val label = "$size hardness=$hardness walls=$walls"
+                    val seeds = Random(size.ordinal * 100L + hardness * 10L + if (walls) 1 else 0)
+                    // A clock that never moves: only the target or the draw limit ends the search.
+                    val game = EssenceGame.draw(geometry(size), size, walls, seeds, clock = { 0L }, hardness = hardness)
+                    assertEquals("$label hardness", hardness, game.spec.hardness)
+                    assertEquals("$label generator", FreeGameSpec.GENERATOR_HARD, game.spec.generator)
+                    assertEquals("$label walls", walls, game.spec.walls)
+                    assertEquals("$label status", GameStatus.PLAYING, game.board.status)
+                    assertEquals("$label flags", 0, game.board.flagCount)
+                    // The spec alone rebuilds the game, with only the start area open.
+                    val rebuilt = FreeGame.build(game.spec, geometry(size))
+                    assertEquals("$label mines", rebuilt.mines.toList(), game.mines.toList())
+                    assertEquals("$label start", rebuilt.start, game.start)
+                    assertEquals("$label revealed", rebuilt.board.revealedCount, game.board.revealedCount)
+                    // The first local run from the start cannot finish the game.
+                    Autopilot(rebuilt.board, rebuilt.layout.links).run(rebuilt.start)
+                    assertEquals("$label after the first run", GameStatus.PLAYING, rebuilt.board.status)
+                    val moves = EssenceGame.playerMoves(game.board)
+                    assertTrue("$label: $moves moves", moves >= EssenceGame.targetMoves(size))
+                    assertEquals("$label end", GameStatus.WON, game.board.status)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aHardDrawKeepsItsFirstGameHoweverLongItTakes() {
+        val size = BoardSize.MEDIUM
+        val budget = 1_000L
+        for (hardness in 1..BoardSize.HARD_LEVELS) {
+            // The first hard game of these seeds leaves the target.
+            val plain = FreeGame.draw(geometry(size), size, walls = true, seeds = Random(5L), hardness = hardness)
+            val target = EssenceGame.targetMoves(size)
+            val plainMoves = EssenceGame.playerMoves(FreeGame.build(plain.spec, geometry(size)).board)
+            assertTrue("hardness $hardness: $plainMoves moves", plainMoves >= target)
+            // Time jumps past half the budget during the first draw, which would give up a plain board's
+            // first draw (aDrawThatRunsTooLongIsGivenUpForAnotherSeed).
+            var readings = 0
+            val clock = { if (readings++ < 3) 0L else budget * 6 / 10 }
+            val game = EssenceGame.draw(
+                geometry(size), size, walls = true, seeds = Random(5L), budgetNanos = budget, clock = clock,
+                hardness = hardness,
+            )
+            assertEquals("hardness $hardness", plain.spec, game.spec)
+            assertEquals("hardness $hardness mines", plain.mines.toList(), game.mines.toList())
+        }
+    }
+
+    @Test
+    fun aHardnessTheSizeDoesNotTakeFailsAtOnce() {
+        val size = BoardSize.MEDIUM
+        for (hardness in listOf(-1, BoardSize.HARD_LEVELS + 1)) {
+            try {
+                EssenceGame.draw(geometry(size), size, walls = true, seeds = Random(1L), hardness = hardness)
+                fail("hardness $hardness was taken")
+            } catch (e: IllegalArgumentException) {
+                // Expected.
+            }
+        }
+    }
+
+    @Test
+    fun playerMovesStopsAtItsLimit() {
+        val size = BoardSize.LARGE
+        val game = FreeGame.draw(geometry(size), size, walls = true, seeds = Random(3L))
+        val all = EssenceGame.playerMoves(FreeGame.build(game.spec, geometry(size)).board)
+        for (limit in 0..all + 1) {
+            val board = FreeGame.build(game.spec, geometry(size)).board
+            assertEquals("limit $limit", minOf(all, limit), EssenceGame.playerMoves(board, limit))
+        }
     }
 
     @Test

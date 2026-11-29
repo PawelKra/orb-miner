@@ -94,18 +94,21 @@ sealed class GameMode {
  * One finished game, won or lost; an abandoned game is not recorded. [finishedAt] is the wall-clock
  * time of the end in epoch milliseconds, [timeMillis] the time the game took, [livesLost] the mines
  * that went off ([MinesweeperBoard.detonatedCount]) and [hintsUsed] the hints the player took.
+ * [timeMillis] is null for a game with no time of the player's own: an Essence game the autopilot
+ * finished before the player made a move. Such a game counts as played (and as won) but never in a
+ * best or average time.
  */
 data class GameRecord(
     val finishedAt: Long,
     val mode: GameMode,
     val won: Boolean,
-    val timeMillis: Long,
+    val timeMillis: Long?,
     val livesLost: Int,
     val hintsUsed: Int,
 ) {
     init {
         require(finishedAt >= 0L) { "negative finish time $finishedAt" }
-        require(timeMillis >= 0L) { "negative game time $timeMillis" }
+        require(timeMillis == null || timeMillis >= 0L) { "negative game time $timeMillis" }
         require(livesLost >= 0) { "negative lives lost $livesLost" }
         require(hintsUsed >= 0) { "negative hints used $hintsUsed" }
     }
@@ -114,34 +117,55 @@ data class GameRecord(
 /**
  * Running totals of one [StatsKey] over every game ever recorded for it.
  *
- * [played], [wins], [bestTimeMillis], [winTimeSumMillis], [currentStreak] and [bestStreak] are stored;
- * [winRate] and [averageWinMillis] are computed from them. [currentStreak] counts the wins since the
- * last loss of this key (games of other keys do not break it), [bestStreak] the longest such run.
- * [add] saturates: the counters stop at [Int.MAX_VALUE] and [winTimeSumMillis] at [Long.MAX_VALUE],
- * so no total turns negative.
+ * [played], [wins], [bestTimeMillis], [winTimeSumMillis], [currentStreak], [bestStreak] and
+ * [untimedWins] are stored; [winRate] and [averageWinMillis] are computed from them. [currentStreak]
+ * counts the wins since the last loss of this key (games of other keys do not break it), [bestStreak]
+ * the longest such run. [add] saturates: the counters stop at [Int.MAX_VALUE] and [winTimeSumMillis] at
+ * [Long.MAX_VALUE], so no total turns negative.
  */
 data class StatsTotals(
     val played: Int = 0,
     val wins: Int = 0,
-    /** Shortest won game in milliseconds, or null before the first win. */
+    /** Shortest timed won game in milliseconds, or null before the first timed win. */
     val bestTimeMillis: Long? = null,
-    /** Sum of the times of all won games, for [averageWinMillis]. */
+    /** Sum of the times of all timed won games, for [averageWinMillis]. */
     val winTimeSumMillis: Long = 0L,
     val currentStreak: Int = 0,
     val bestStreak: Int = 0,
+    /**
+     * Wins without a time ([GameRecord.timeMillis] null), part of [wins]. They count for [winRate] and
+     * the streaks, but not for [bestTimeMillis] or [averageWinMillis].
+     */
+    val untimedWins: Int = 0,
 ) {
     /** Share of won games in 0..1, or null before the first game. */
     val winRate: Double? get() = if (played > 0) wins.toDouble() / played else null
 
-    /** Mean time of the won games in milliseconds, or null before the first win. */
-    val averageWinMillis: Long? get() = if (wins > 0) winTimeSumMillis / wins else null
+    /** Wins with a time, those [bestTimeMillis] and [averageWinMillis] are taken over. */
+    val timedWins: Int get() = wins - untimedWins
 
-    /** Totals after one more game; a negative [timeMillis] counts as 0. */
-    fun add(won: Boolean, timeMillis: Long): StatsTotals {
+    /** Mean time of the timed won games in milliseconds, or null before the first timed win. */
+    val averageWinMillis: Long? get() = if (timedWins > 0) winTimeSumMillis / timedWins else null
+
+    /**
+     * Totals after one more game. [timeMillis] null means a game without a time: a win then counts as
+     * played, won and in the streaks, but leaves the best time and the time sum alone. A negative
+     * [timeMillis] counts as 0.
+     */
+    fun add(won: Boolean, timeMillis: Long?): StatsTotals {
         if (!won) return copy(played = increment(played), currentStreak = 0)
-        val time = timeMillis.coerceAtLeast(0L)
         val streak = increment(currentStreak)
-        return StatsTotals(
+        if (timeMillis == null) {
+            return copy(
+                played = increment(played),
+                wins = increment(wins),
+                untimedWins = increment(untimedWins),
+                currentStreak = streak,
+                bestStreak = maxOf(bestStreak, streak),
+            )
+        }
+        val time = timeMillis.coerceAtLeast(0L)
+        return copy(
             played = increment(played),
             wins = increment(wins),
             bestTimeMillis = bestTimeMillis?.let { minOf(it, time) } ?: time,
@@ -153,8 +177,8 @@ data class StatsTotals(
 
     /** True when some sequence of games gives these totals; [GameStats.parse] skips the others. */
     internal val isConsistent: Boolean
-        get() = played >= 0 && wins in 0..played && winTimeSumMillis >= 0L &&
-            (wins == 0) == (bestTimeMillis == null) && (bestTimeMillis ?: 0L) >= 0L &&
+        get() = played >= 0 && wins in 0..played && untimedWins in 0..wins && winTimeSumMillis >= 0L &&
+            (timedWins == 0) == (bestTimeMillis == null) && (bestTimeMillis ?: 0L) >= 0L &&
             bestStreak in 0..wins && currentStreak in 0..bestStreak
 
     companion object {
@@ -176,7 +200,8 @@ data class StatsTotals(
  * Entries are separated by ";" and fields by ",". The first entry is the format version, `V,1`. Then:
  * - totals: `T,F,<BoardSize>`, `T,E,<BoardSize>` (the "Esencja" mode), `T,C,<Branch>` or
  *   `T,Z,<BoardSize>` (frozen puzzles), followed by played, wins, best time ([NO_VALUE] before the first
- *   win), sum of winning times, current streak and best streak. The rows of hard boards
+ *   timed win), sum of winning times, current streak and best streak, and then the untimed wins
+ *   ([StatsTotals.untimedWins]) only when there are any. The rows of hard boards
  *   ([StatsKey.FreeSize.hardness] above 0) are `T,FH,<BoardSize>,<hardness>` and
  *   `T,EH,<BoardSize>,<hardness>` followed by the same values;
  * - games, oldest first: `G,<finishedAt>,<won 1/0>,<timeMillis>,<livesLost>,<hintsUsed>`, followed by
@@ -188,7 +213,8 @@ data class StatsTotals(
  *   above 0) its hardness after that, `F,<BoardSize>,<seed>,<rooms>,<walls 1/0>,<generator>,<hardness>`.
  * A version that does not know the tag `E` or `Z` skips those entries, so the modes never mix. Versions
  * from before hard boards skip their rows and games too: the totals have one field more and the games
- * one field more than such a version accepts.
+ * one field more than such a version accepts. A game without a time ([GameRecord.timeMillis] null) has
+ * [NO_VALUE] as its time; versions from before such games skip it, and the totals row with untimed wins.
  */
 class GameStats private constructor(
     val history: List<GameRecord>,
@@ -274,11 +300,13 @@ class GameStats private constructor(
         for ((key, t) in totalsByKey.entries.sortedBy { keyOrder(it.key) }) {
             val values = listOf(
                 t.played, t.wins, t.bestTimeMillis ?: NO_VALUE, t.winTimeSumMillis, t.currentStreak, t.bestStreak,
-            )
+            ) + if (t.untimedWins > 0) listOf(t.untimedWins) else emptyList()
             entries.add((listOf(TOTALS_TAG) + keyFields(key) + values).joinToString(FIELD_SEPARATOR))
         }
         for (game in history) {
-            val head = listOf(GAME_TAG, game.finishedAt, flag(game.won), game.timeMillis, game.livesLost, game.hintsUsed)
+            val head = listOf(
+                GAME_TAG, game.finishedAt, flag(game.won), game.timeMillis ?: NO_VALUE, game.livesLost, game.hintsUsed,
+            )
             entries.add((head + modeFields(game.mode)).joinToString(FIELD_SEPARATOR))
         }
         return entries.joinToString(ENTRY_SEPARATOR)
@@ -354,7 +382,8 @@ class GameStats private constructor(
             if (fields.size < 2) return null
             // The kind and the name, and for the rows of hard boards their hardness.
             val keySize = if (fields[1] == HARD_FREE_TAG || fields[1] == HARD_ESSENCE_TAG) 3 else 2
-            if (fields.size != 1 + keySize + 6) return null
+            // Six values, and a seventh, the untimed wins, only when there are any.
+            if (fields.size != 1 + keySize + 6 && fields.size != 1 + keySize + 7) return null
             val key = parseKey(fields.subList(1, 1 + keySize)) ?: return null
             val v = fields.subList(1 + keySize, fields.size)
             val played = v[0].toIntOrNull() ?: return null
@@ -363,7 +392,12 @@ class GameStats private constructor(
             val sum = v[3].toLongOrNull() ?: return null
             val current = v[4].toIntOrNull() ?: return null
             val bestStreak = v[5].toIntOrNull() ?: return null
-            val totals = StatsTotals(played, wins, best, sum, current, bestStreak)
+            val untimed = if (v.size == 7) {
+                v[6].toIntOrNull()?.takeIf { it > 0 } ?: return null
+            } else {
+                0
+            }
+            val totals = StatsTotals(played, wins, best, sum, current, bestStreak, untimed)
             return if (totals.played > 0 && totals.isConsistent) key to totals else null
         }
 
@@ -397,10 +431,10 @@ class GameStats private constructor(
             if (fields.size < 8) return null
             val finishedAt = fields[1].toLongOrNull() ?: return null
             val won = parseFlag(fields[2]) ?: return null
-            val time = fields[3].toLongOrNull() ?: return null
+            val time = if (fields[3] == NO_VALUE) null else fields[3].toLongOrNull() ?: return null
             val lives = fields[4].toIntOrNull() ?: return null
             val hints = fields[5].toIntOrNull() ?: return null
-            if (finishedAt < 0L || time < 0L || lives < 0 || hints < 0) return null
+            if (finishedAt < 0L || (time != null && time < 0L) || lives < 0 || hints < 0) return null
             val mode = parseMode(fields.subList(6, fields.size)) ?: return null
             return GameRecord(finishedAt, mode, won, time, lives, hints)
         }

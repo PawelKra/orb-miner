@@ -119,6 +119,24 @@ class ZombieProgressTest {
     }
 
     @Test
+    fun hardBoardsAndUntimedGamesLeaveThePaceAlone() {
+        val size = BoardSize.SMALL
+        val hard = GameMode.Free(size, 3L, 0, false, FreeGameSpec.GENERATOR_HARD, hardness = 3)
+        val essence = GameMode.Free(size, 4L, 0, false, essence = true)
+        // One plain win at 1.0 s per cell; slow hard wins and Essence wins (timed or not) do not count.
+        val stats = GameStats.EMPTY
+            .add(won(size, 75_000L))
+            .add(GameRecord(2L, hard, true, 75_000L * 5, 0, 0))
+            .add(GameRecord(3L, hard, true, 75_000L * 4, 0, 0))
+            .add(GameRecord(4L, essence, true, 75_000L * 3, 0, 0))
+            .add(GameRecord(5L, essence, true, null, 0, 0))
+        assertEquals(1.0, ZombiePace.secondsPerCell(stats, size), 1e-9)
+        // Hard wins alone give the size no pace of its own: the default counts.
+        val hardOnly = GameStats.EMPTY.add(GameRecord(2L, hard, true, 75_000L * 5, 0, 0))
+        assertEquals(ZombiePace.DEFAULT_SECONDS_PER_CELL, ZombiePace.secondsPerCell(hardOnly, size), 0.0)
+    }
+
+    @Test
     fun thePaceIsClamped() {
         val fast = GameStats.EMPTY.add(won(BoardSize.SMALL, 1_000L))
         assertEquals(0.5, ZombiePace.secondsPerCell(fast, BoardSize.SMALL), 0.0)

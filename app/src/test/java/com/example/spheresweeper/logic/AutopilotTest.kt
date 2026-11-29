@@ -180,6 +180,43 @@ class AutopilotTest {
     }
 
     @Test
+    fun settleLeavesTheBoardOfAWholeBoardRun() {
+        // Two builds of one game, the same player move on both: settle on one, runEverywhere on the other.
+        for (size in listOf(BoardSize.SMALL, BoardSize.LARGE, BoardSize.GIANT)) {
+            for (seed in 0 until 6) {
+                val label = "$size seed=$seed"
+                val game = FreeGame.draw(geometry(size), size, walls = seed % 2 == 0, seeds = Random(700L * size.ordinal + seed))
+                val settled = game.board
+                val played = FreeGame.build(game.spec, geometry(size)).board
+                val quick = Autopilot(settled, settled.neighbors)
+                val full = Autopilot(played, played.neighbors)
+                val deduction = PublicDeduction(played)
+                quick.settle()
+                full.runEverywhere()
+                var moves = 0
+                while (true) {
+                    assertEquals("$label move $moves status", played.status, settled.status)
+                    for (cell in 0 until played.cellCount) {
+                        assertEquals("$label move $moves revealed $cell", played.isRevealed(cell), settled.isRevealed(cell))
+                        // Both stop at the winning reveal, so the flags of the last mines may differ then.
+                        if (played.status != GameStatus.PLAYING) continue
+                        assertEquals("$label move $moves known $cell", full.isKnownMine(cell), quick.isKnownMine(cell))
+                        assertEquals("$label move $moves flag $cell", played.isFlagged(cell), settled.isFlagged(cell))
+                    }
+                    if (played.status != GameStatus.PLAYING) break
+                    val cell = playerMove(played, full, deduction)
+                    assertTrue("$label: player stuck after $moves moves", cell >= 0)
+                    if (played.isFlagged(cell)) settled.toggleFlag(cell) else settled.reveal(cell)
+                    moves++
+                    quick.settle()
+                    full.runEverywhere()
+                }
+                assertEquals("$label end", GameStatus.WON, settled.status)
+            }
+        }
+    }
+
+    @Test
     fun aLocalRunLeavesTheObviousMovesFarAwayToThePlayer() {
         // On large boards a run from the start area cannot reach the whole board.
         var leftOver = 0
@@ -366,6 +403,33 @@ class AutopilotTest {
     }
 
     @Test
+    fun settleTakesAProvenPlayerFlagAndIgnoresAWrongOne() {
+        val proven = pairBoard()
+        val withProven = Autopilot(proven, pairNeighbors)
+        proven.toggleFlag(5)
+        withProven.settle()
+        assertTrue(withProven.isKnownMine(5))
+        assertTrue(proven.isRevealed(6))
+        assertFalse(proven.isRevealed(3))
+        assertFalse(proven.isRevealed(4))
+
+        val wrong = pairBoard()
+        val withWrong = Autopilot(wrong, pairNeighbors)
+        wrong.toggleFlag(6)
+        withWrong.settle()
+        assertFalse(withWrong.isKnownMine(6))
+        assertEquals(3, wrong.revealedCount)
+    }
+
+    @Test
+    fun settleFinishesTheCombLikeTheWholeBoardRun() {
+        val board = combBoard()
+        Autopilot(board, combLinks).settle()
+        for (i in 0..8) assertTrue("a($i)", board.isRevealed(i))
+        for (i in 0..8) assertTrue("b($i)", board.isFlagged(9 + i))
+    }
+
+    @Test
     fun aRightFlagTheNumbersDoNotProveIsIgnoredToo() {
         val board = pairBoard()
         val autopilot = Autopilot(board, pairNeighbors)
@@ -480,6 +544,7 @@ class AutopilotTest {
         val autopilot = Autopilot(board, neighbors)
         assertSame(AutopilotRun.NOTHING, autopilot.run(0))
         assertSame(AutopilotRun.NOTHING, autopilot.runEverywhere())
+        autopilot.settle()
         if (board.isFlagged(1)) fail("flag after the end")
     }
 }

@@ -191,6 +191,8 @@ class GamePreferences(context: Context) {
         matchMovesPerTurn = matchMovesPerTurn,
         matchMode = matchMode,
         zombieProgress = prefs.getString(KEY_ZOMBIE_PROGRESS, null),
+        boardHardness = boardHardness,
+        essence = essence,
     )
 
     /**
@@ -214,6 +216,8 @@ class GamePreferences(context: Context) {
             backup.matchMovesPerTurn?.let { putInt(KEY_MATCH_MOVES, it) }
             backup.matchMode?.let { putString(KEY_MATCH_MODE, it.name) }
             backup.zombieProgress?.let { putString(KEY_ZOMBIE_PROGRESS, ZombieProgress.parse(it).serialize()) }
+            backup.boardHardness?.takeIf { it in 0..BoardSize.HARD_LEVELS }?.let { putInt(KEY_BOARD_HARDNESS, it) }
+            backup.essence?.let { putBoolean(KEY_ESSENCE, it) }
         }
         syncBestTimes()
     }

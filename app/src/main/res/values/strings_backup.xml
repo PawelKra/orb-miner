@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="backup_title">Kopia wyników</string>
-    <string name="backup_desc">Zapisz rekordy, gwiazdki, statystyki i ustawienia do pliku. Wczytaj go po ponownej instalacji gry.</string>
+    <string name="backup_desc">Zapisz rekordy, gwiazdki, statystyki i ustawienia do pliku. Ustawienia obejmują trudność plansz i Esencję. Wczytaj plik po ponownej instalacji gry.</string>
     <string name="backup_export">Eksportuj wyniki</string>
     <string name="backup_import">Importuj wyniki</string>
     <string name="backup_file_name">sphere-sweeper-wyniki-%1$s.txt</string>

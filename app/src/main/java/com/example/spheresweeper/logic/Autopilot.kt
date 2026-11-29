@@ -100,6 +100,31 @@ class Autopilot(
     private val rangeQueue = IntArray(cellCount)
     private val rangeDistance = IntArray(cellCount)
 
+    /** Numbers [settle] still has to look at, each once ([isPending]). */
+    private val pending = IntArray(cellCount)
+    private val isPending = BooleanArray(cellCount)
+    private var pendingTop = 0
+
+    /** Revealed cells [settle] has already queued; [found] is the work stack of [discover]. */
+    private val settled = BooleanArray(cellCount)
+    private val found = IntArray(cellCount)
+
+    /** Cells whose lists contain c are watchers[watchStart[c] until watchStart[c + 1]]; for [settle]. */
+    private val watchStart = IntArray(cellCount + 1)
+    private val watchers: IntArray
+
+    init {
+        for (list in neighbors) {
+            for (cell in list) watchStart[cell + 1]++
+        }
+        for (cell in 0 until cellCount) watchStart[cell + 1] += watchStart[cell]
+        watchers = IntArray(watchStart[cellCount])
+        val fill = watchStart.copyOf(cellCount)
+        for (owner in 0 until cellCount) {
+            for (cell in neighbors[owner]) watchers[fill[cell]++] = owner
+        }
+    }
+
     /** True when the autopilot knows that [cell] holds a mine. */
     fun isKnownMine(cell: Int): Boolean = knownMine[cell]
 
@@ -135,6 +160,135 @@ class Autopilot(
         if (board.status != GameStatus.PLAYING) return AutopilotRun.NOTHING
         limited = false
         return play()
+    }
+
+    /**
+     * Makes every obvious move on the whole board until none is left, like [runEverywhere], but without
+     * a report and without going over the whole board once per wave: only the numbers next to a cell that
+     * changed are looked at again, and one pass over the whole board confirms that no move is left.
+     * Once a move of one number applies it stays true, whatever else is revealed or known first, so the
+     * order of the moves does not change where they end: a game still in play is left as [runEverywhere]
+     * leaves it, with the same reveals, flags and known mines. A won game has the same reveals too; only
+     * the flags on its last mines can differ, since both stop at the winning reveal. For counting moves
+     * over a whole game ([EssenceGame.playerMoves]), where the waves are not needed.
+     */
+    internal fun settle() {
+        if (board.status != GameStatus.PLAYING) return
+        limited = false
+        for (cell in 0 until cellCount) {
+            settled[cell] = board.isRevealed(cell)
+            if (board.isDetonated(cell)) knownMine[cell] = true
+        }
+        while (board.status == GameStatus.PLAYING) {
+            // The pass also finds the numbers whose lock has opened and the cells a lock's zero spread to.
+            for (cell in 0 until cellCount) {
+                if (knownMine[cell]) flagOnce(cell)
+                if (hasMove(cell)) push(cell)
+            }
+            if (pendingTop == 0) {
+                if (acceptPlayerFlags()) continue
+                return
+            }
+            drain()
+        }
+    }
+
+    /** True when the number of [cell] decides a mine the autopilot does not know yet or a cell it may reveal. */
+    private fun hasMove(cell: Int): Boolean {
+        if (!board.isRevealed(cell) || !board.showsNumber(cell)) return false
+        var known = 0
+        var unknown = 0
+        var revealable = 0
+        for (nb in neighbors[cell]) {
+            if (board.isRevealed(nb)) continue
+            if (knownMine[nb]) {
+                known++
+            } else {
+                unknown++
+                if (!board.isFlagged(nb)) revealable++
+            }
+        }
+        if (unknown == 0) return false
+        val left = board.adjacentMines(cell) - known
+        return left == unknown || (left == 0 && revealable > 0)
+    }
+
+    /** Applies the rule of one number to the cells on the [pending] stack and to those their moves affect. */
+    private fun drain() {
+        while (pendingTop > 0) {
+            val cell = pending[--pendingTop]
+            isPending[cell] = false
+            if (!board.isRevealed(cell) || !board.showsNumber(cell)) continue
+            var known = 0
+            var unknown = 0
+            for (nb in neighbors[cell]) {
+                if (board.isRevealed(nb)) continue
+                if (knownMine[nb]) known++ else unknown++
+            }
+            if (unknown == 0) continue
+            val left = board.adjacentMines(cell) - known
+            if (left == unknown) {
+                for (nb in neighbors[cell]) {
+                    if (board.isRevealed(nb) || knownMine[nb]) continue
+                    knownMine[nb] = true
+                    flagOnce(nb)
+                    pushWatchers(nb)
+                }
+            } else if (left == 0) {
+                for (nb in neighbors[cell]) {
+                    if (board.isRevealed(nb) || knownMine[nb] || board.isFlagged(nb)) continue
+                    if (board.reveal(nb) == MoveResult.NOTHING) continue
+                    if (board.status != GameStatus.PLAYING) {
+                        pendingTop = 0
+                        return
+                    }
+                    discover(nb)
+                }
+            }
+        }
+    }
+
+    /** Flags [cell], a known mine, unless the autopilot has flagged it once, as the sweep of [play] does. */
+    private fun flagOnce(cell: Int) {
+        if (autoFlagged[cell] || board.isRevealed(cell)) return
+        autoFlagged[cell] = true
+        if (!board.isFlagged(cell)) board.toggleFlag(cell)
+    }
+
+    /**
+     * Queues the cells a reveal of [start] has just opened, found through the zeros around it, and the
+     * numbers that count them. Cells a lock's zero opened farther away are left to the next full pass.
+     */
+    private fun discover(start: Int) {
+        if (settled[start]) return
+        settled[start] = true
+        var top = 0
+        found[top++] = start
+        while (top > 0) {
+            val cell = found[--top]
+            push(cell)
+            pushWatchers(cell)
+            if (board.adjacentMines(cell) != 0) continue
+            for (nb in neighbors[cell]) {
+                if (settled[nb] || !board.isRevealed(nb)) continue
+                settled[nb] = true
+                found[top++] = nb
+            }
+        }
+    }
+
+    private fun push(cell: Int) {
+        if (isPending[cell]) return
+        isPending[cell] = true
+        pending[pendingTop++] = cell
+    }
+
+    /** Queues the revealed cells whose number counts [cell]. */
+    private fun pushWatchers(cell: Int) {
+        for (k in watchStart[cell] until watchStart[cell + 1]) {
+            val owner = watchers[k]
+            if (board.isRevealed(owner)) push(owner)
+        }
     }
 
     /** True when the current run may flag or reveal [cell]. */

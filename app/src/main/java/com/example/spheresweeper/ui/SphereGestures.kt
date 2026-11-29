@@ -26,7 +26,10 @@ import kotlin.math.sqrt
  * - Double-tap mode: a single tap acts after [DOUBLE_TAP_MILLIS] ([GameViewModel.singleTap]: reveal,
  *   or the scope highlight of a revealed far cell) unless a second tap arrives, which flags a covered
  *   cell or chords a revealed number. The pending tap is held while the next finger is down and
- *   executed as soon as that gesture turns out not to be a tap.
+ *   executed as soon as that gesture turns out to be a drag or a pinch. When that finger becomes a long
+ *   press on the tap's spot, the tap never reveals ([HeldTapRules.onLongPress]): on a covered cell the
+ *   tap and hold act as a double tap and flag it; on a revealed cell the tap is dropped and only the
+ *   long press acts.
  * - Long-press mode: a tap acts immediately ([GameViewModel.tapImmediate]); holding a covered cell
  *   still for [LONG_PRESS_MILLIS] toggles its flag.
  * - Both modes: holding a revealed number still for [LONG_PRESS_MILLIS] flags the covered cells of
@@ -124,9 +127,9 @@ class SphereInputController(
                     if (event == null) {
                         // Finger held still long enough: never a tap any more.
                         potentialTap = false
-                        releaseHeldTap()
-                        // Both modes: auto flag on a revealed number; a flag on a covered cell in long-press mode.
                         val cell = pick(downX, downY, size.width.toFloat(), size.height.toFloat())
+                        if (resolveHeldTapOnLongPress(cell, downX, downY, slop * DOUBLE_TAP_SLOP_FACTOR)) continue
+                        // Both modes: auto flag on a revealed number; a flag on a covered cell in long-press mode.
                         if (cell >= 0) haptics?.perform(vm.longPress(cell, vm.gameId))
                         continue
                     }
@@ -219,12 +222,9 @@ class SphereInputController(
             return
         }
         if (heldCell >= 0) {
-            val dx = x - heldX
-            val dy = y - heldY
-            val sameSpot = cell == heldCell || dx * dx + dy * dy <= doubleTapSlop * doubleTapSlop
             // A second tap near the first acts on the first tap's cell, even when it lands just off the
             // ball: a double tap never falls back to a reveal.
-            if (sameSpot) {
+            if (HeldTapRules.sameSpot(heldCell, heldX, heldY, cell, x, y, doubleTapSlop)) {
                 val target = heldCell
                 val game = heldGame
                 dropHeldTap()
@@ -278,6 +278,28 @@ class SphereInputController(
 
     private fun dropHeldTap() {
         heldCell = -1
+    }
+
+    /**
+     * Settles the frozen tap when the finger down at ([x], [y]) over [cell] becomes a long press.
+     * Returns true when the tap and hold acted as a double tap, so the long press must not act too.
+     */
+    private fun resolveHeldTapOnLongPress(cell: Int, x: Float, y: Float, doubleTapSlop: Float): Boolean {
+        val target = heldCell
+        val b = vm.board
+        val covered = b != null && target >= 0 && target < b.cellCount && !b.isRevealed(target)
+        when (HeldTapRules.onLongPress(target, heldX, heldY, covered, cell, x, y, doubleTapSlop)) {
+            HeldTapAction.NONE -> Unit
+            HeldTapAction.FLAG -> {
+                val game = heldGame
+                dropHeldTap()
+                haptics?.perform(vm.doubleTap(target, game))
+                return true
+            }
+            HeldTapAction.DROP -> dropHeldTap()
+            HeldTapAction.RELEASE -> releaseHeldTap()
+        }
+        return false
     }
 
     // ------------------------------------------------------------------ rotation
@@ -363,4 +385,59 @@ class SphereInputController(
         const val MIN_SPEED = 0.05f
         const val CATCH_SPEED = 0.4f
     }
+}
+
+/** What a long press does with the tap frozen from the previous gesture (double-tap mode). */
+internal enum class HeldTapAction {
+    /** No tap is frozen. */
+    NONE,
+
+    /** The hold is on the spot of a tap on a covered cell: both act as a double tap and flag it. */
+    FLAG,
+
+    /** The hold is on the spot of a tap on a revealed cell: the tap is dropped, the long press acts. */
+    DROP,
+
+    /** The hold is elsewhere: the tap was a single tap of its own and acts first. */
+    RELEASE,
+}
+
+/** Decisions of [SphereInputController] about a tap frozen while the next finger is down. */
+internal object HeldTapRules {
+
+    /**
+     * True when a touch at ([x], [y]) over [cell] (-1 off the ball) is on the spot of the frozen tap
+     * on [heldCell] at ([heldX], [heldY]): the same cell, or within [slop] pixels of the tap. False
+     * when no tap is frozen ([heldCell] < 0).
+     */
+    fun sameSpot(heldCell: Int, heldX: Float, heldY: Float, cell: Int, x: Float, y: Float, slop: Float): Boolean {
+        if (heldCell < 0) return false
+        if (cell == heldCell) return true
+        val dx = x - heldX
+        val dy = y - heldY
+        return dx * dx + dy * dy <= slop * slop
+    }
+
+    /**
+     * The fate of the frozen tap on [heldCell] ([heldCovered]: the cell is still covered) when the
+     * finger down at ([x], [y]) over [cell] is held still long enough for a long press. On the tap's
+     * spot a tap followed by a hold never reveals: on a covered cell it flags like a double tap, on a
+     * revealed cell only the long press acts. Elsewhere the tap stays a single tap.
+     */
+    fun onLongPress(
+        heldCell: Int,
+        heldX: Float,
+        heldY: Float,
+        heldCovered: Boolean,
+        cell: Int,
+        x: Float,
+        y: Float,
+        slop: Float,
+    ): HeldTapAction =
+        when {
+            heldCell < 0 -> HeldTapAction.NONE
+            !sameSpot(heldCell, heldX, heldY, cell, x, y, slop) -> HeldTapAction.RELEASE
+            heldCovered -> HeldTapAction.FLAG
+            else -> HeldTapAction.DROP
+        }
 }

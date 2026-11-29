@@ -177,7 +177,14 @@ data class MatchPoints(val id: Int, val player: Int, val points: Int)
 
 /** Data of the result card of a finished game, taken once when it ends; see [GameViewModel.gameResult]. */
 sealed class GameResult {
-    data class Free(val won: Boolean, val timeMillis: Long, val newBest: Boolean, val bestMillis: Long?) : GameResult()
+    /** A free game or a frozen puzzle; [hardness] is that of a free game's board, 0 for a plain one. */
+    data class Free(
+        val won: Boolean,
+        val timeMillis: Long,
+        val newBest: Boolean,
+        val bestMillis: Long?,
+        val hardness: Int = 0,
+    ) : GameResult()
 
     data class Level(
         val level: LevelSpec,
@@ -1195,6 +1202,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         hapticsEnabled = prefs.hapticsEnabled
         theme = GameThemes.byId(prefs.themeId)
         randomWalls = prefs.randomWalls
+        boardHardness = prefs.boardHardness
+        essence = prefs.essence
         bestTimes.clear()
         bestTimes.putAll(prefs.loadBestTimes())
         progress = CampaignProgress.parse(prefs.campaignProgress)
@@ -1742,16 +1751,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
      * the whole board can be solved from the start cell by logic alone, and the start cell is revealed
      * right away. A free game draws a new board from a fresh seed every time ([FreeGame.draw]), with
      * the ocean, portals and locks of its [BoardSize] and, when [walls] is true, its walls and rooms.
-     * A free game that starts with the autopilot of the "Esencja" mode on ([essenceBoard]) picks its
-     * board with [EssenceGame.draw] among such draws. With [hardness] above 0 (only for a free game of
-     * a size with hard boards, see [hardnessFor]) the free game is a hard board of that level from
-     * [FreeGame.draw], with or without the autopilot: a hard board already leaves the player decisions
-     * the autopilot cannot make, so it is not picked among draws. A match draws its board the same way at
-     * [FreeGame.MATCH_MINE_DENSITY]; its spec serves only to store the match in progress, since matches
-     * are not recorded. A level is built from its own seed and ignores [walls]. A frozen puzzle draws a
-     * new puzzle every time ([FrozenPuzzle.draw]), with walls when [walls] is true. [cancelled] goes to
-     * [FreeGame.draw], [EssenceGame.draw] and [FrozenPuzzle.draw], which throw a [CancellationException]
-     * once it returns true.
+     * With [hardness] above 0 (only for a free game of a size with hard boards, see [hardnessFor]) every
+     * such draw is a hard board of that level. A free game that starts with the autopilot of the
+     * "Esencja" mode on ([essenceBoard]) picks its board with [EssenceGame.draw] among such draws, hard
+     * ones included, so the autopilot leaves the player decisions on either. A match draws its board the
+     * same way at [FreeGame.MATCH_MINE_DENSITY]; its spec serves only to store the match in progress,
+     * since matches are not recorded. A level is built from its own seed and ignores [walls]. A frozen
+     * puzzle draws a new puzzle every time ([FrozenPuzzle.draw]), with walls when [walls] is true.
+     * [cancelled] goes to [FreeGame.draw], [EssenceGame.draw] and [FrozenPuzzle.draw], which throw a
+     * [CancellationException] once it returns true.
      */
     private fun prepareGame(
         g: SphereGeometry,
@@ -1762,10 +1770,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         cancelled: () -> Boolean,
     ): PreparedGame = when (forConfig) {
         is GameConfig.Free -> {
-            val game = when {
-                hardness > 0 -> FreeGame.draw(g, forConfig.size, walls, cancelled = cancelled, hardness = hardness)
-                essenceBoard -> EssenceGame.draw(g, forConfig.size, walls, cancelled = cancelled)
-                else -> FreeGame.draw(g, forConfig.size, walls, cancelled = cancelled)
+            val game = if (essenceBoard) {
+                EssenceGame.draw(g, forConfig.size, walls, cancelled = cancelled, hardness = hardness)
+            } else {
+                FreeGame.draw(g, forConfig.size, walls, cancelled = cancelled, hardness = hardness)
             }
             PreparedGame(game.layout, game.board, game.start, game.spec)
         }
@@ -2202,6 +2210,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             timeMillis = finalTimeMillis,
             newBest = isNewBest,
             bestMillis = bestTimeMillis(current.size, autopilotUsed, currentHardness),
+            hardness = currentHardness,
         )
         is GameConfig.Level -> GameResult.Level(
             level = current.spec,
@@ -2237,14 +2246,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
      * Adds the finished game to [stats] and stores them: its mode, result, [elapsed] time, the lives it
      * lost and the hints it used (counted as in [recordLevel]). A game already recorded (same [gameId])
      * is skipped, and so is a free game without a matching [freeGameSpec] or a level unknown to
-     * [Campaign], since neither can name what was played. A win that is not [timed] (the player made
-     * no move) is skipped too: every win in [GameStats] counts towards the best time, and this one has
-     * no time of the player's own.
+     * [Campaign], since neither can name what was played. A game that is not [timed] (the player made
+     * no move, the autopilot finished it) is recorded without a time ([GameRecord.timeMillis] null): it
+     * counts as played and won, but never in a best or average time.
      */
     private fun recordStats(won: Boolean, elapsed: Long, timed: Boolean) {
         val b = board ?: return
         if (statsRecordedFor == gameId) return
-        if (won && !timed) return
         val mode = when (val current = config) {
             is GameConfig.Free -> {
                 val spec = freeGameSpec?.takeIf { it.size == current.size } ?: return
@@ -2269,7 +2277,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             finishedAt = System.currentTimeMillis().coerceAtLeast(0L),
             mode = mode,
             won = won,
-            timeMillis = elapsed,
+            timeMillis = if (timed) elapsed else null,
             livesLost = b.detonatedCount,
             hintsUsed = hintsUsed,
         )

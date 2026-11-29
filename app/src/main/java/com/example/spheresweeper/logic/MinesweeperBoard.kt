@@ -403,6 +403,35 @@ class MinesweeperBoard(
         return true
     }
 
+    /**
+     * A board in exactly the state of this one that plays on by itself: moves on either board leave the
+     * other unchanged. Every mutable part is copied: mines, numbers, revealed, flagged and detonated cells,
+     * the counts, lives, status, exploded and last detonated cell, and the progress of the locks. The
+     * [neighbors] lists, which no board changes, and the random source of a board whose mines are not yet
+     * placed are shared, so two copies of such a board draw their mines from the same source.
+     */
+    fun copy(): MinesweeperBoard {
+        val copy = MinesweeperBoard(neighbors, mineCount, random, lives, present, lockThreshold, lockRegion, silent)
+        copy.mineCount = mineCount
+        copy.status = status
+        copy.minesPlaced = minesPlaced
+        copy.livesLeft = livesLeft
+        copy.detonatedCount = detonatedCount
+        copy.lastDetonatedCell = lastDetonatedCell
+        copy.explodedCell = explodedCell
+        copy.flagCount = flagCount
+        copy.revealedCount = revealedCount
+        copy.nextLock = nextLock
+        regionRevealed.copyInto(copy.regionRevealed)
+        mine.copyInto(copy.mine)
+        revealed.copyInto(copy.revealed)
+        flagged.copyInto(copy.flagged)
+        detonated.copyInto(copy.detonated)
+        adjacent.copyInto(copy.adjacent)
+        // The work stack is empty between moves, so the copy starts with its own empty one.
+        return copy
+    }
+
     /** Test hook: place mines at exactly these cells and switch to PLAYING. */
     internal fun placeMinesAt(mineCells: IntArray) {
         mine.fill(false)

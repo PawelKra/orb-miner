@@ -272,6 +272,61 @@ class SaveBackupTest {
         assertEquals(current, SaveBackup.merge(current, SaveBackup()))
     }
 
+    // ---------------------------------------------------------------- board hardness and Essence
+
+    @Test
+    fun boardHardnessAndEssenceSurviveRoundTrip() {
+        for (hardness in 0..BoardSize.HARD_LEVELS) {
+            for (essence in listOf(true, false)) {
+                val backup = full().copy(boardHardness = hardness, essence = essence)
+                val text = backup.encode()
+                assertTrue(text, text.lines().contains("boardHardness=$hardness"))
+                assertTrue(text, text.lines().contains("essence=$essence"))
+                assertEquals(backup, SaveBackup.decode(text))
+                assertEquals(backup, SaveBackup.merge(SaveBackup(), decoded(text)))
+            }
+        }
+    }
+
+    @Test
+    fun anOldBackupWithoutBoardHardnessOrEssenceKeepsTheStoredChoices() {
+        // A backup of an app version from before these choices.
+        val old = decoded(SaveBackup(randomWalls = false, themeId = "nebula").encode())
+        assertFalse(SaveBackup(randomWalls = false).encode().contains("boardHardness"))
+        assertNull(old.boardHardness)
+        assertNull(old.essence)
+        val current = SaveBackup(boardHardness = 2, essence = true)
+        val merged = SaveBackup.merge(current, old)
+        assertEquals(2, merged.boardHardness)
+        assertEquals(true, merged.essence)
+        assertEquals(false, merged.randomWalls)
+        // On a new install nothing is stored, and the defaults stay.
+        val fresh = SaveBackup.merge(SaveBackup(), old)
+        assertNull(fresh.boardHardness)
+        assertNull(fresh.essence)
+    }
+
+    @Test
+    fun importedBoardHardnessAndEssenceReplaceTheStoredOnes() {
+        val current = SaveBackup(boardHardness = 3, essence = true)
+        val imported = SaveBackup(boardHardness = 0, essence = false)
+        val merged = SaveBackup.merge(current, imported)
+        assertEquals(0, merged.boardHardness)
+        assertEquals(false, merged.essence)
+    }
+
+    @Test
+    fun brokenBoardHardnessOrEssenceIsSkipped() {
+        val head = "${SaveBackup.HEADER}\nversion=${SaveBackup.VERSION}\n"
+        for (value in listOf("-1", "${BoardSize.HARD_LEVELS + 1}", "x", "")) {
+            assertNull(value, decoded("${head}boardHardness=$value\n").boardHardness)
+        }
+        assertEquals(2, decoded("${head}boardHardness= 2 \n").boardHardness)
+        for (value in listOf("1", "yes", "")) {
+            assertNull(value, decoded("${head}essence=$value\n").essence)
+        }
+    }
+
     @Test
     fun mergeOfDecodedFullBackupIntoEmptyDeviceRestoresEverything() {
         val backup = full()

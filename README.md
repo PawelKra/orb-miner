@@ -15,6 +15,7 @@ Taki podział nazywa się wielościanem Goldberga. Liczba pól wynosi `10·n² +
 | Rozsunięcie lub zsunięcie dwóch palców | Przybliża lub oddala kulę |
 | Pojedyncze dotknięcie zakrytego pola | Odkrywa pole (z opóźnieniem ok. 250 ms, żeby odróżnić je od podwójnego dotknięcia) |
 | Podwójne dotknięcie zakrytego pola | Stawia lub zdejmuje flagę |
+| Dotknięcie, a zaraz potem przytrzymanie tego samego zakrytego pola | W trybie podwójnego dotknięcia stawia lub zdejmuje flagę i nigdy nie odkrywa pola |
 | Podwójne dotknięcie odkrytej liczby | Akord: gdy flagi i trafione miny w zasięgu pola równają się jego liczbie, odkrywa pozostałe zakryte pola w zasięgu |
 | Pojedyncze dotknięcie odkrytego pola dalekiego zasięgu | Włącza lub wyłącza podświetlenie jego zasięgu na kuli |
 | Przytrzymanie odkrytej liczby przez ok. 400 ms | Gdy wszystkie zakryte pola w zasięgu muszą być minami, stawia na nich flagi. W przeciwnym razie telefon krótko wibruje |
@@ -101,6 +102,7 @@ Na planszy Tiny autopilot rozwiązuje prawie każdą planszę sam, więc Esencja
 
 Gra, w której autopilot był włączony choć przez chwilę, trafia do osobnych rekordów i osobnego działu statystyk Esencji.
 Gra z autopilotem wyłączonym od początku do końca liczy się jak zwykła wolna gra.
+Jeśli autopilot wygra przed pierwszym ruchem gracza, gra liczy się jako rozegrana i wygrana, ale nie ma czasu.
 Autopilot i wybór planszy leżą w `logic/Autopilot.kt` i `logic/EssenceGame.kt`.
 
 ## Trudne plansze
@@ -184,7 +186,7 @@ Pogoń to wolna gra, w której horda zombi zjada odkryte pola. Wybierzesz ją w 
 
 1. Horda rusza z pola startowego 15 s po Twoim pierwszym ruchu (stała `ZombieTrail.START_DELAY_MILLIS`).
 2. Zjada odkryte pola jedno po drugim, wszerz od pola startowego. Ściany ją zatrzymują, przeskoki przenoszą.
-3. Zero zjada najszybciej, liczbę wolniej, a liczbę z oflagowanymi wszystkimi minami najwolniej. Błędna flaga hordy nie spowalnia.
+3. Zero zjada najszybciej, liczbę wolniej, a barykadę najwolniej. Barykadą jest liczba, przy której wszystkie miny oznaczają trafione miny lub flagi wynikające z widocznych liczb i licznika min. Błędna flaga ani trafna flaga postawiona na chybił trafił nie spowalnia hordy.
 4. Zakrytych pól nie zjada. Gdy nie ma już czego jeść, powoli przechodzi przez zakryte pola obok siebie.
 5. Przegrywasz, gdy horda zje ostatnie odkryte pole, przy którym coś jeszcze możesz zrobić. Wygrywasz jak w wolnej grze.
 6. Każda podpowiedź przyspiesza hordę.
@@ -194,7 +196,7 @@ Zjedzone pola mają zielonkawy odcień. Gdy czoło hordy jest po drugiej stronie
 Pasek pod przyciskiem menu (w poziomie: u góry, między kolumnami przycisków) pokazuje, ile sekund przewagi Ci zostało, jeśli nic nie odkryjesz.
 
 Każdy rozmiar ma własny poziom od 1 do 10. Pierwsza gra ma poziom 3.
-Wygrana podnosi poziom o jeden, przegrana go obniża. Wyjście z gry w toku albo jej restart po pierwszym ruchu liczy się jako przegrana.
+Wygrana podnosi poziom o jeden, przegrana go obniża. Po pierwszym ruchu wyjście z gry, jej restart albo zamknięcie aplikacji przez system liczy się jako przegrana.
 Prędkość hordy zależy od poziomu i od Twojego tempa: mediany z ostatnich 10 wygranych wolnych gier tego rozmiaru, bez gier Esencji (`ZombiePace`).
 Pogoń nie trafia do statystyk ani rekordów czasu. Jej poziomy trafiają do kopii wyników w pliku.
 
@@ -206,7 +208,8 @@ Kod hordy i poziomów leży w plikach `logic/ZombieTrail.kt` i `logic/ZombieProg
 
 Gdy system zamknie aplikację w tle, gra wraca przy następnym starcie tam, gdzie ją zostawiłeś.
 Dotyczy to wolnej gry, Esencji (razem z ruchami autopilota), Zastygłej kuli, poziomów kampanii i gry dla dwóch graczy.
-Pogoń nie wraca: horda biegnie na zegarze, którego zapis nie odtworzy wiernie. Taka przerwana gra nie liczy się ani jako wygrana, ani jako przegrana.
+Po aktualizacji wraca też zwykła wolna gra, poziom kampanii lub gra dla dwóch graczy przerwana w wersji 0.7.3.
+Pogoń nie wraca: horda biegnie na zegarze, którego zapis nie odtworzy wiernie. Jeśli gracz wykonał już pierwszy ruch, taka przerwana gra liczy się jako przegrana.
 
 ## Motywy
 

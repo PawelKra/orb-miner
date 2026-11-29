@@ -135,10 +135,52 @@ class GameSnapshotTest {
     }
 
     @Test
-    fun aVersionOneSnapshotIsDropped() {
+    fun aVersionOneSnapshotOfABoardWithoutSilentCellsIsContinued() {
+        // Version 1 differs only in the autopilot flags and the silent cells, which a plain free game,
+        // a match and a campaign level do not have.
+        val v1 = "V,${GameSnapshot.OLD_VERSION}"
+        val free = freeSnapshot()
+        val parsed = GameSnapshot.parse(free.serialize().replaceFirst("V,${GameSnapshot.VERSION}", v1))
+        assertEquals(free, parsed)
+        assertTrue(parsed!!.serialize().startsWith("V,${GameSnapshot.VERSION};"))
+        val match = matchSnapshot(listOf(SnapshotMove(SnapshotAction.REVEAL, 6), SnapshotMove(SnapshotAction.CLAIM, 4)))
+        assertEquals(match, GameSnapshot.parse(match.serialize().replaceFirst("V,${GameSnapshot.VERSION}", v1)))
+        val level = freeSnapshot().copy(mode = GameMode.Level(Campaign.all.first().id))
+        assertEquals(level, GameSnapshot.parse(level.serialize().replaceFirst("V,${GameSnapshot.VERSION}", v1)))
+    }
+
+    @Test
+    fun aVersionOneSnapshotIsReplayedOnTheRebuiltBoard() {
+        // A game stored by version 1: its fingerprint, without silent cells, is that of the board now.
+        val played = rowBoard()
+        assertTrue(played.toggleFlag(4))
+        assertTrue(played.reveal(6) != MoveResult.NOTHING)
+        val text = freeSnapshot(fingerprint = GameSnapshot.fingerprint(played)).serialize()
+            .replaceFirst("V,${GameSnapshot.VERSION}", "V,${GameSnapshot.OLD_VERSION}")
+        val restored = GameSnapshot.parse(text)!!
+        val rebuilt = rowBoard()
+        assertEquals(restored.fingerprint, GameSnapshot.fingerprint(rebuilt))
+        assertTrue(restored.replayOn(rebuilt))
+        for (cell in 0 until ROW) assertEquals("revealed $cell", played.isRevealed(cell), rebuilt.isRevealed(cell))
+    }
+
+    @Test
+    fun aVersionOneSnapshotWithSilentCellsOrTheAutopilotIsDropped() {
         // Version 1 stored the autopilot's flags as the player's, and its fingerprint left out silent cells.
-        val text = freeSnapshot().serialize()
-        assertNull(GameSnapshot.parse(text.replaceFirst("V,${GameSnapshot.VERSION}", "V,1")))
+        fun asV1(snapshot: GameSnapshot) =
+            snapshot.serialize().replaceFirst("V,${GameSnapshot.VERSION}", "V,${GameSnapshot.OLD_VERSION}")
+        // Frozen puzzles are the boards with silent cells.
+        val frozen = freeSnapshot().copy(mode = GameMode.Frozen(BoardSize.SMALL, 5L, true))
+        assertEquals(frozen, GameSnapshot.parse(frozen.serialize()))
+        assertNull(GameSnapshot.parse(asV1(frozen)))
+        // An Essence game may hold autopilot flags stored as the player's.
+        val essence = freeSnapshot().copy(mode = GameMode.Free(BoardSize.MEDIUM, -42L, 3, true, essence = true))
+        assertEquals(essence, GameSnapshot.parse(essence.serialize()))
+        assertNull(GameSnapshot.parse(asV1(essence)))
+        // The autopilot flag tag did not exist in version 1.
+        val autopilot = freeSnapshot(listOf(SnapshotMove(SnapshotAction.AUTOPILOT_FLAG, 4)))
+        assertEquals(autopilot, GameSnapshot.parse(autopilot.serialize()))
+        assertNull(GameSnapshot.parse(asV1(autopilot)))
     }
 
     @Test
