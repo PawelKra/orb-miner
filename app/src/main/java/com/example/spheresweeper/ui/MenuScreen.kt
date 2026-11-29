@@ -264,20 +264,51 @@ private fun MenuOrb(geometry: SphereGeometry, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Free play: the hardness of the boards as a radio group ([HARD_MENU_LEVELS]), one card per board size
+ * and the switches of walls and the "Esencja" mode. The cards show the records of the chosen hardness
+ * and mode; sizes the chosen hardness or mode does not offer are left out.
+ */
 @Composable
 private fun ColumnScope.BoardList(vm: GameViewModel) {
     SectionTitle(stringResource(R.string.menu_free_play))
     val sizes = BoardSize.values()
     val colors = themeColors
-    // In the "Esencja" mode the cards show its own records, and sizes without the mode are left out.
+    val hardness = vm.boardHardness
+    ChoiceLabel(stringResource(R.string.hard_boards_label))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for (level in HARD_MENU_LEVELS) {
+            ChoiceChip(
+                text = stringResource(hardnessNameRes(level)),
+                selected = level == hardness,
+                onClick = { vm.updateBoardHardness(level) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+    Spacer(Modifier.height(6.dp))
+    Text(
+        text = stringResource(R.string.hard_boards_desc),
+        style = MaterialTheme.typography.bodySmall,
+        color = colors.textSecondary,
+        modifier = Modifier.padding(start = 2.dp),
+    )
+    Spacer(Modifier.height(12.dp))
+    // In the "Esencja" mode the cards show its own records, and sizes without the mode are left out;
+    // hard boards likewise leave out the sizes without them.
     val essence = vm.essence
     for (index in sizes.indices) {
         val boardSize = sizes[index]
-        if (!essence || EssenceGame.supports(boardSize)) {
+        if ((!essence || EssenceGame.supports(boardSize)) && (hardness == 0 || boardSize.supportsHard)) {
             BoardCard(
                 boardSize = boardSize,
                 accent = boardAccent(index, sizes.size, colors),
-                best = vm.bestTimeMillis(boardSize, essence),
+                best = vm.bestTimeMillis(boardSize, essence, hardness),
                 onClick = { vm.startGame(boardSize) },
             )
             Spacer(Modifier.height(10.dp))
@@ -591,6 +622,23 @@ internal fun boardAccent(index: Int, count: Int, colors: UiPalette): Color {
     val scaled = t * (stops.size - 1)
     val k = minOf(stops.size - 2, scaled.toInt())
     return lerp(stops[k], stops[k + 1], scaled - k)
+}
+
+/**
+ * Hardness levels the free-play menu offers: plain, hard and very hard boards
+ * ([com.example.spheresweeper.logic.FreeGameSpec.hardness]). Level 1 exists but has no menu entry.
+ */
+private val HARD_MENU_LEVELS = listOf(0, 2, 3)
+
+/**
+ * Name of the board hardness [level] ([com.example.spheresweeper.logic.FreeGameSpec.hardness]), 0 for
+ * plain boards.
+ */
+internal fun hardnessNameRes(level: Int): Int = when (level) {
+    1 -> R.string.hard_level_1
+    2 -> R.string.hard_level_2
+    3 -> R.string.hard_level_3
+    else -> R.string.hard_level_0
 }
 
 /** Display name of [size] on the board cards and in the statistics. */

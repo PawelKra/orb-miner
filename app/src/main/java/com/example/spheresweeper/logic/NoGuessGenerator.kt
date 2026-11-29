@@ -23,6 +23,11 @@ class NoGuessLayout(
      * [MinesweeperBoard] and [LogicSolver.load] take it. Null when the locks count the whole board.
      */
     val lockRegions: IntArray? = null,
+    /**
+     * [LogicSolver.reasoningSteps] of the solver clearing this layout from [start]: the moves that need
+     * more than one number. Raised by the search of [NoGuessGenerator.generate] with `reasoningTarget`.
+     */
+    val reasoning: Int = 0,
 )
 
 /**
@@ -134,10 +139,22 @@ object NoGuessGenerator {
      * earlier versions; campaign levels never set it. Free games set it from
      * [FreeGameSpec.GENERATOR_REGION_REPAIRS] on, see [FreeGameSpec.generator].
      *
-     * [cancelled] is asked before every drawn layout and every solver pass. Once it returns true the
-     * generator stops with a [CancellationException]; asking it draws nothing from [random].
+     * With [reasoningTarget] above 0 the layout found as above is then made harder by a local search
+     * ([harden]) until the solver needs [reasoningTarget] reasoning steps ([LogicSolver.reasoningSteps])
+     * to clear it, or until [maxProposals] proposed mine moves have been solved. The result keeps the
+     * no-guess guarantee, the start, the mine count, the locks, an opening at least as large (cells
+     * revealed by the start) and, with [forbidEmptyLines], a mine in every line's row; its
+     * [NoGuessLayout.reasoning] tells how many steps it reached. The search draws from [random] only
+     * after everything above has been drawn, so with [reasoningTarget] 0 (the default) the draws and
+     * the result are exactly those without the search. Desktop times for the targets of
+     * [BoardSize.hardReasoning]: up to about 200 ms on [BoardSize.GARGANTUAN], median about 100 ms.
      *
-     * @throws IllegalArgumentException when [forbidEmptyLines] is set on a [layout] with rooms.
+     * [cancelled] is asked before every drawn layout and every solver pass, and every
+     * [CANCEL_INTERVAL] moves drawn by the search. Once it returns true the generator stops with a
+     * [CancellationException]; asking it draws nothing from [random].
+     *
+     * @throws IllegalArgumentException when [forbidEmptyLines] is set on a [layout] with rooms, or
+     *   [reasoningTarget] or [maxProposals] is negative.
      * @throws CancellationException when [cancelled] returns true.
      */
     fun generate(
@@ -147,19 +164,170 @@ object NoGuessGenerator {
         lockCount: Int = 0,
         forbidEmptyLines: Boolean = false,
         regionRepairs: Boolean = false,
+        reasoningTarget: Int = 0,
+        maxProposals: Int = 0,
         cancelled: () -> Boolean = { false },
     ): NoGuessLayout {
         require(!forbidEmptyLines || !layout.hasRooms) { "forbidEmptyLines needs a board without rooms" }
+        require(reasoningTarget >= 0) { "negative reasoning target $reasoningTarget" }
+        require(maxProposals >= 0) { "negative proposal limit $maxProposals" }
         val lines = if (forbidEmptyLines && layout.lineCount > 0) {
             layout.scopes.indices.filter { layout.isLine(it) }.toIntArray()
         } else {
             null
         }
-        return run(
+        val found = run(
             layout.scopes, mineCount, random, DEFAULT_MAX_REPAIRS, DEFAULT_MAX_LAYOUTS, layout.presentMask(),
             layout.portalMask(), lockCount, if (layout.hasRooms) RoomGates(layout) else null, lines,
             regionRepairs, cancelled,
         )
+        if (found.reasoning >= reasoningTarget || maxProposals == 0) return found
+        return harden(layout, found, lines, random, reasoningTarget, maxProposals, cancelled)
+    }
+
+    /** Moves drawn by the search of [generate] between two calls of its `cancelled`. */
+    const val CANCEL_INTERVAL = 64
+
+    /**
+     * Drawn moves rejected before solving, per allowed proposal, after which [harden] stops even below
+     * its proposal limit; this only ends the search on boards where hardly any move is allowed.
+     */
+    private const val REJECTS_PER_PROPOSAL = 20
+
+    /**
+     * The search of [generate] with a reasoning target: raises the reasoning steps of [found], a layout
+     * on [layout] that the solver clears, towards [target].
+     *
+     * A proposal moves one random mine to a cell at most two scope steps away (a random cell of the
+     * scope of a random cell of the mine's scope), which keeps the look of the board while changing
+     * which numbers the solver has to combine. The new cell must be present, not a portal and not a
+     * lock cell, hold no mine, and lie outside the start ring: the start cell, its list and the lists of
+     * the cells in its list. So the start shows 0 as before and every cell of its list that showed 0
+     * still does. Further out the moves could still shrink the opening (the cells the start reveals
+     * before any deduction), on boards with rooms to about two thirds, so a move is also rejected when
+     * the opening ends up smaller than that of [found]; a hard board then starts with as much room to
+     * work in as a plain one. On a board with rooms the new cell lies in the mine's own region, so
+     * every region keeps its mines and the thresholds of the region locks, counted from the region's
+     * safe cells, stay right; locks that count the whole board keep theirs too, as the mine count does
+     * not change. With [lines] (line cells whose row must hold a mine) a move that would leave such a
+     * row without mines is rejected.
+     *
+     * Each allowed move is solved again from the start and counts as one proposal. It is kept when the
+     * solver clears the board with at least the reasoning steps of the layout so far; keeping equal
+     * scores lets the search walk across layouts that are as hard, towards harder ones. The search ends
+     * at [target], after [maxProposals] proposals or after [REJECTS_PER_PROPOSAL] times as many moves
+     * rejected before solving. It returns the last kept layout, so the result never has fewer reasoning
+     * steps than [found], an opening at least as large, and is always cleared from its start.
+     *
+     * [cancelled] is asked before the first drawn move and then every [CANCEL_INTERVAL] moves.
+     */
+    private fun harden(
+        layout: BoardLayout,
+        found: NoGuessLayout,
+        lines: IntArray?,
+        random: Random,
+        target: Int,
+        maxProposals: Int,
+        cancelled: () -> Boolean,
+    ): NoGuessLayout {
+        val scopes = layout.scopes
+        val cellCount = scopes.size
+        val mines = found.mines.copyOf()
+        if (mines.isEmpty()) return found
+        val present = layout.presentMask()
+        val portals = layout.portalMask()
+        val start = found.start
+        val locks = found.lockThresholds
+        val lockRegions = found.lockRegions
+        val region: IntArray? = if (layout.hasRooms) IntArray(cellCount) { layout.regionOf(it) } else null
+        val blocked = BooleanArray(cellCount) { !present[it] || portals[it] || locks[it] > 0 }
+        blocked[start] = true
+        for (near in scopes[start]) {
+            blocked[near] = true
+            for (ring in scopes[near]) blocked[ring] = true
+        }
+        val mask = BooleanArray(cellCount)
+        for (cell in mines) mask[cell] = true
+        // Per line: mines in its row; per cell: the lines whose row holds it.
+        val lineMines = IntArray(lines?.size ?: 0)
+        val linesOf: Array<IntArray> = if (lines == null) {
+            emptyArray()
+        } else {
+            val owners = Array(cellCount) { ArrayList<Int>() }
+            for ((k, line) in lines.withIndex()) {
+                for (cell in scopes[line]) {
+                    owners[cell].add(k)
+                    if (mask[cell]) lineMines[k]++
+                }
+            }
+            Array(cellCount) { owners[it].toIntArray() }
+        }
+        val solver = LogicSolver(scopes, present)
+        solver.load(mask, locks, lockRegions)
+        solver.reveal(start)
+        val opening = solver.revealedCount
+        var reasoning = found.reasoning
+        var proposals = 0
+        var rejected = 0L
+        val maxRejected = REJECTS_PER_PROPOSAL.toLong() * maxProposals
+        var drawn = 0
+        while (reasoning < target && proposals < maxProposals && rejected < maxRejected) {
+            if (drawn++ % CANCEL_INTERVAL == 0 && cancelled()) {
+                throw CancellationException("layout search cancelled after $proposals proposals")
+            }
+            val index = random.nextInt(mines.size)
+            val from = mines[index]
+            val first = scopes[from]
+            if (first.isEmpty()) {
+                rejected++
+                continue
+            }
+            val second = scopes[first[random.nextInt(first.size)]]
+            if (second.isEmpty()) {
+                rejected++
+                continue
+            }
+            val to = second[random.nextInt(second.size)]
+            if (to == from || mask[to] || blocked[to] || (region != null && region[to] != region[from])) {
+                rejected++
+                continue
+            }
+            if (lines != null && !movesKeepLines(linesOf, lineMines, from, to)) {
+                rejected++
+                continue
+            }
+            proposals++
+            mask[from] = false
+            mask[to] = true
+            solver.load(mask, locks, lockRegions)
+            solver.reveal(start)
+            // The opening is known right after the start is revealed, before the costly part of the solve.
+            val keep = solver.revealedCount >= opening && solver.run() && solver.reasoningSteps >= reasoning
+            if (keep) {
+                reasoning = solver.reasoningSteps
+                mines[index] = to
+                if (lines != null) {
+                    for (k in linesOf[from]) lineMines[k]--
+                    for (k in linesOf[to]) lineMines[k]++
+                }
+            } else {
+                mask[from] = true
+                mask[to] = false
+            }
+        }
+        mines.sort()
+        return NoGuessLayout(start, mines, found.repairs, found.redraws, locks, lockRegions, reasoning)
+    }
+
+    /**
+     * True when moving a mine from [from] to [to] leaves a mine in the row of every line, given the
+     * lines per cell ([linesOf]) and the mines per line ([lineMines]) before the move.
+     */
+    private fun movesKeepLines(linesOf: Array<IntArray>, lineMines: IntArray, from: Int, to: Int): Boolean {
+        for (k in linesOf[from]) {
+            if (lineMines[k] == 1 && k !in linesOf[to]) return false
+        }
+        return true
     }
 
     /**
@@ -304,7 +472,7 @@ object NoGuessGenerator {
                         if (lines == null || !work.hasEmptyLine(lines)) {
                             return NoGuessLayout(
                                 start, work.mineCells(), repairs, attempt, locks?.copyOf() ?: IntArray(cellCount),
-                                lockRegions?.copyOf(),
+                                lockRegions?.copyOf(), solver.reasoningSteps,
                             )
                         }
                         // Solved, but a line counts no mine: move a mine into its row and solve again.

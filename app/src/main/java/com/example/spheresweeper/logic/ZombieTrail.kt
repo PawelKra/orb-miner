@@ -12,10 +12,12 @@ package com.example.spheresweeper.logic
  * without the pairs a wall separates, with the portal pairs added), so walls stop it and portals carry it
  * over. It eats only revealed cells: a covered cell next to the horde waits until the player reveals it,
  * and then joins the end of the queue. A cell costs [ZERO_COST] when it shows 0, [NUMBER_COST] for a
- * number or a closed lock, and [BARRICADE_COST] for a number whose count of correctly flagged and
- * gone-off mines in its scope equals the number (the player has marked all its mines). Wrong flags do
- * not count, so they cannot slow the horde; on a board that needs no guessing every right flag can be
- * deduced, so the cost tells the player nothing new. The cost is read when the horde reaches the cell.
+ * number or a closed lock, and [BARRICADE_COST] for a number whose count of gone-off mines and proven
+ * flags in its scope equals the number (the player has marked all its mines). A flag is proven when the
+ * board as the player sees it proves a mine under it ([PublicDeduction]: the shown numbers, the mines
+ * that went off and the mine count). Wrong flags and right flags that were a guess do not count, so they
+ * cannot slow the horde, and the cost never depends on where the mines are: it tells the player nothing
+ * the shown numbers do not. The cost is read when the horde reaches the cell.
  *
  * When the horde has no revealed cell left to eat but an uneaten frontier cell remains, it crosses the
  * covered cells next to it, one at a time in the order it found them, for [CROSS_COST] each. A crossed
@@ -130,13 +132,53 @@ class ZombieTrail(
         return if (markedMineNeighbors(cell) == number) BARRICADE_COST else NUMBER_COST
     }
 
-    /** Mines in the scope of [cell] that carry a flag or have gone off; wrong flags are left out. */
+    /**
+     * Cells in the scope of [cell] that hold a mine that went off or a flag the board as the player sees
+     * it proves ([provenState]); wrong and unproven flags are left out.
+     */
     private fun markedMineNeighbors(cell: Int): Int {
         var count = 0
+        var flags = false
         for (nb in board.neighbors[cell]) {
-            if (board.isDetonated(nb) || (board.isFlagged(nb) && board.isMine(nb))) count++
+            if (board.isDetonated(nb)) count++ else if (board.isFlagged(nb)) flags = true
+        }
+        if (!flags) return count
+        val state = provenState()
+        for (nb in board.neighbors[cell]) {
+            if (!board.isDetonated(nb) && board.isFlagged(nb) && state[nb] == PublicDeduction.MINE) count++
         }
         return count
+    }
+
+    private val deduction by lazy { PublicDeduction(board) }
+
+    /** Nothing known beyond the board: [PublicDeduction.solve] takes the mines that went off by itself. */
+    private val noKnownMines by lazy { BooleanArray(cellCount) }
+
+    /** Last [PublicDeduction.solve] result and the board counts it was made for. */
+    private var proven: ByteArray? = null
+    private var provenRevealed = -1
+    private var provenDetonated = -1
+    private var provenMineCount = -1
+
+    /**
+     * What the shown numbers, the mines that went off and the mine count prove about every cell. Flags do
+     * not enter it. Revealed cells and gone-off mines only ever grow, so their counts tell whether the
+     * board changed since the last solve; the result is reused until they do.
+     */
+    private fun provenState(): ByteArray {
+        val cached = proven
+        if (cached != null && provenRevealed == board.revealedCount && provenDetonated == board.detonatedCount &&
+            provenMineCount == board.mineCount
+        ) {
+            return cached
+        }
+        val state = deduction.solve(noKnownMines)
+        proven = state
+        provenRevealed = board.revealedCount
+        provenDetonated = board.detonatedCount
+        provenMineCount = board.mineCount
+        return state
     }
 
     /** Adds [extra] units at once, e.g. [HINT_UNITS] for a hint. Ignored once the horde has stopped. */
@@ -363,7 +405,7 @@ class ZombieTrail(
         /** Units for a revealed number, and for a cell whose lock is still closed. */
         const val NUMBER_COST = 1.0
 
-        /** Units for a number whose mines the player has all flagged correctly. */
+        /** Units for a number whose mines have all gone off or carry a proven flag. */
         const val BARRICADE_COST = 3.0
 
         /** Units for crossing a covered cell while no revealed cell is left to eat. */

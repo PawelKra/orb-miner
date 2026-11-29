@@ -11,6 +11,7 @@ package com.example.spheresweeper.logic
  * finished the board, [MoveResult.REVEALED] when it changed something and [MoveResult.NOTHING] otherwise.
  * [moves] lists the reveals and flags the run made, each of which changed the board, in the order it
  * made them; played again in that order on the board as the run found it, they give the same board.
+ * Its flags carry [SnapshotAction.AUTOPILOT_FLAG], so a stored game tells them from the player's.
  */
 class AutopilotRun(
     val cells: IntArray,
@@ -58,7 +59,9 @@ class AutopilotRun(
  * does not depend on where the mines are, so the autopilot's moves tell the player nothing the shown
  * numbers do not.
  *
- * One autopilot belongs to one board, from the start of the game to its end.
+ * One autopilot belongs to one board, from the start of the game to its end. A game rebuilt from a
+ * stored one gets a new autopilot, which learns the cells it has flagged once from the stored moves
+ * ([restoreFlags]).
  */
 class Autopilot(
     private val board: MinesweeperBoard,
@@ -99,6 +102,20 @@ class Autopilot(
 
     /** True when the autopilot knows that [cell] holds a mine. */
     fun isKnownMine(cell: Int): Boolean = knownMine[cell]
+
+    /**
+     * Marks the cells of the [SnapshotAction.AUTOPILOT_FLAG] moves in [moves] as flagged once by the
+     * autopilot, for a game rebuilt from a stored one, so it never flags again a cell whose flag the
+     * player took off. Other moves and cells out of range are ignored. Known mines are not restored;
+     * they follow again from the numbers.
+     */
+    fun restoreFlags(moves: List<SnapshotMove>) {
+        for (move in moves) {
+            if (move.action == SnapshotAction.AUTOPILOT_FLAG && move.cell in 0 until cellCount) {
+                autoFlagged[move.cell] = true
+            }
+        }
+    }
 
     /**
      * Makes every obvious move within [radius] steps of [anchor] until none is left there, and reports
@@ -171,7 +188,7 @@ class Autopilot(
                 autoFlagged[cell] = true
                 if (!board.isFlagged(cell) && board.toggleFlag(cell)) {
                     flags++
-                    moves.add(SnapshotMove(SnapshotAction.FLAG, cell))
+                    moves.add(SnapshotMove(SnapshotAction.AUTOPILOT_FLAG, cell))
                 }
             }
             for (i in 0 until revealTop) {

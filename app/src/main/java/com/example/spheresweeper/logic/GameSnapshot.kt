@@ -5,8 +5,15 @@ enum class SnapshotAction(val tag: String) {
     /** [MinesweeperBoard.reveal] in a single-player game, [MatchEngine.reveal] in a match. */
     REVEAL("R"),
 
-    /** [MinesweeperBoard.toggleFlag]; single-player games only. */
+    /** [MinesweeperBoard.toggleFlag] by the player; single-player games only. */
     FLAG("F"),
+
+    /**
+     * A flag the autopilot of the "Esencja" mode placed: [MinesweeperBoard.toggleFlag], replayed like
+     * [FLAG]. Kept apart so a restored [Autopilot] knows which cells it has flagged once
+     * ([Autopilot.restoreFlags]); single-player games only.
+     */
+    AUTOPILOT_FLAG("G"),
 
     /** [MinesweeperBoard.chord] in a single-player game, [MatchEngine.chord] in a match. */
     CHORD("C"),
@@ -65,13 +72,14 @@ data class SnapshotMatch(
  * of the app's process.
  *
  * The board itself is not stored: boards are rebuilt from what fixes them, [mode], in the form of
- * [GameStats.modeFields]. A free game and a match keep the seed, rooms, walls and generator version of
- * their [FreeGameSpec] ([freeGameSpec]), a free game also whether it is an Essence game
+ * [GameStats.modeFields]. A free game and a match keep the seed, rooms, walls, generator version and
+ * hardness of their [FreeGameSpec] ([freeGameSpec]), a free game also whether it is an Essence game
  * ([GameMode.Free.essence]); a frozen puzzle keeps its [FrozenSpec] and a campaign level its id. The moves
- * of the Essence autopilot are stored like the player's. [fingerprint] ([fingerprint] of the
+ * of the Essence autopilot are stored like the player's, its flags under their own tag
+ * ([SnapshotAction.AUTOPILOT_FLAG]). [fingerprint] ([fingerprint] of the
  * board) tells whether the rebuilt board is the one played, so a board that a later app version builds
  * differently is never continued. The player's state comes back by replaying [moves] on the rebuilt
- * board, in order ([replayOn]): every reveal, flag, chord, claim and auto claim, which also gives back
+ * board, in order ([replayOn]): every reveal, flag, autopilot flag, chord, claim and auto claim, which also gives back
  * the lives lost and, in a match, the scores, the owners and the turn.
  *
  * [hintsLeft], [playerMoved] and [elapsedMillis] (the time the timer showed) restore what the moves do
@@ -119,6 +127,7 @@ data class GameSnapshot(
             walls = free.walls,
             mineDensity = density,
             generator = free.generator,
+            hardness = free.hardness,
         )
     }
 
@@ -133,7 +142,7 @@ data class GameSnapshot(
             if (move.cell !in 0 until board.cellCount) return false
             val applied = when (move.action) {
                 SnapshotAction.REVEAL -> board.reveal(move.cell) != MoveResult.NOTHING
-                SnapshotAction.FLAG -> board.toggleFlag(move.cell)
+                SnapshotAction.FLAG, SnapshotAction.AUTOPILOT_FLAG -> board.toggleFlag(move.cell)
                 SnapshotAction.CHORD -> board.chord(move.cell) != MoveResult.NOTHING
                 SnapshotAction.CLAIM, SnapshotAction.AUTO_CLAIM -> false
             }
@@ -155,7 +164,7 @@ data class GameSnapshot(
                 SnapshotAction.CLAIM -> engine.claim(move.cell)
                 SnapshotAction.CHORD -> engine.chord(move.cell)
                 SnapshotAction.AUTO_CLAIM -> engine.autoClaim(move.cell)
-                SnapshotAction.FLAG -> return false
+                SnapshotAction.FLAG, SnapshotAction.AUTOPILOT_FLAG -> return false
             }
             if (result.kind == MatchMoveKind.IGNORED) return false
         }
@@ -178,8 +187,12 @@ data class GameSnapshot(
     }
 
     companion object {
-        /** Format version [serialize] writes and [parse] reads. */
-        const val VERSION = 1
+        /**
+         * Format version [serialize] writes and [parse] reads. Version 2 added
+         * [SnapshotAction.AUTOPILOT_FLAG] and the silent cells to [fingerprint]; a version 1 snapshot is
+         * dropped, since its autopilot flags look like the player's.
+         */
+        const val VERSION = 2
 
         /** Most moves [parse] accepts; a game has at most one move per cell and flag, far below it. */
         const val MAX_MOVES = 100_000
@@ -196,18 +209,19 @@ data class GameSnapshot(
         private const val MOVES_TAG = "M"
 
         /** Moves a single-player game can store, and those a match can. */
-        private val SINGLE_ACTIONS = setOf(SnapshotAction.REVEAL, SnapshotAction.FLAG, SnapshotAction.CHORD)
+        private val SINGLE_ACTIONS =
+            setOf(SnapshotAction.REVEAL, SnapshotAction.FLAG, SnapshotAction.AUTOPILOT_FLAG, SnapshotAction.CHORD)
         private val MATCH_ACTIONS =
             setOf(SnapshotAction.REVEAL, SnapshotAction.CLAIM, SnapshotAction.CHORD, SnapshotAction.AUTO_CLAIM)
 
-        /** The [GameMode.Free] that stores [spec]: its size, seed, rooms, walls and generator version. */
+        /** The [GameMode.Free] that stores [spec]: its size, seed, rooms, walls, generator version and hardness. */
         fun modeOf(spec: FreeGameSpec): GameMode.Free =
-            GameMode.Free(spec.size, spec.seed, spec.rooms, spec.walls, spec.generator)
+            GameMode.Free(spec.size, spec.seed, spec.rooms, spec.walls, spec.generator, hardness = spec.hardness)
 
         /**
          * Hash of what a board is built of and what its play never changes: the cells, which of them
-         * are in play, the mines and the lock thresholds. Two boards with different mines almost never
-         * share it. Valid once the mines are placed.
+         * are in play, the mines, the lock thresholds and the silent cells. Two boards with different
+         * mines almost never share it. Valid once the mines are placed.
          */
         fun fingerprint(board: MinesweeperBoard): Int {
             var hash = FNV_OFFSET
@@ -223,6 +237,10 @@ data class GameSnapshot(
                     mix(cell)
                     mix(lock)
                 }
+                if (board.isSilent(cell)) {
+                    mix(cell)
+                    mix(SILENT_MARK)
+                }
             }
             return hash
         }
@@ -230,6 +248,9 @@ data class GameSnapshot(
         /** FNV-1a offset basis 0x811C9DC5, as a signed Int. */
         private const val FNV_OFFSET = -0x7ee3623b
         private const val FNV_PRIME = 0x01000193
+
+        /** Mixed after a silent cell; no lock threshold is negative, so it never reads as one. */
+        private const val SILENT_MARK = Int.MIN_VALUE
 
         /**
          * Reads the output of [serialize]. Never throws. Null for null or blank text, another version,

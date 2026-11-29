@@ -411,6 +411,34 @@ class AutopilotTest {
     }
 
     @Test
+    fun aRestoredAutopilotKeepsOffAFlagThePlayerTookOff() {
+        val neighbors = arrayOf(intArrayOf(1, 2), intArrayOf(0), intArrayOf(0, 4), intArrayOf(1), intArrayOf(2))
+        val played = board(neighbors, intArrayOf(1), 3)
+        val run = Autopilot(played, neighbors).run(3)
+        assertEquals(listOf(SnapshotMove(SnapshotAction.AUTOPILOT_FLAG, 1)), run.moves)
+        // The stored game: the autopilot's flag, then the player takes it off.
+        val moves = run.moves + SnapshotMove(SnapshotAction.FLAG, 1)
+
+        fun rebuilt(): MinesweeperBoard {
+            val board = board(neighbors, intArrayOf(1), 3)
+            for (move in moves) assertTrue("replay $move", board.toggleFlag(move.cell))
+            assertFalse(board.isFlagged(1))
+            return board
+        }
+
+        val restoredBoard = rebuilt()
+        val restored = Autopilot(restoredBoard, neighbors)
+        restored.restoreFlags(moves)
+        assertSame(AutopilotRun.NOTHING, restored.run(1))
+        assertFalse(restoredBoard.isFlagged(1))
+
+        // Without the stored flags a new autopilot would flag the cell again.
+        val freshBoard = rebuilt()
+        Autopilot(freshBoard, neighbors).run(1)
+        assertTrue(freshBoard.isFlagged(1))
+    }
+
+    @Test
     fun aMineThatWentOffCountsAsKnown() {
         // 0: number 1 over 1 and 2; mine at 1. The player hits it with a spare life, then 2 is safe.
         val neighbors = arrayOf(intArrayOf(1, 2), intArrayOf(0), intArrayOf(0, 3), intArrayOf(2), intArrayOf(3))

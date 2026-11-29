@@ -69,7 +69,7 @@ Gra zapisuje najlepszy czas dla każdego rozmiaru planszy.
 
 ## Pomoc w grze
 
-Ekran „Jak grać” w menu opisuje cel gry, każdy typ pola z rysunkiem oraz zasady Esencji, obu trybów gry dla dwóch graczy, Zastygłej kuli i Pogoni.
+Ekran „Jak grać” w menu opisuje cel gry, każdy typ pola z rysunkiem oraz zasady Esencji, trudnych plansz, obu trybów gry dla dwóch graczy, Zastygłej kuli i Pogoni.
 Karty typów pól nie otwierają się same: przycisk „?” w czasie gry otwiera po kolei karty wszystkich typów pól bieżącej planszy, z tym samym rysunkiem i opisem co ekran „Jak grać”.
 Gdy karta jest otwarta, zegar stoi, a kula nie przyjmuje ruchów. Na planszy z samymi liczbami i flagami przycisku nie ma.
 
@@ -102,6 +102,21 @@ Na planszy Tiny autopilot rozwiązuje prawie każdą planszę sam, więc Esencja
 Gra, w której autopilot był włączony choć przez chwilę, trafia do osobnych rekordów i osobnego działu statystyk Esencji.
 Gra z autopilotem wyłączonym od początku do końca liczy się jak zwykła wolna gra.
 Autopilot i wybór planszy leżą w `logic/Autopilot.kt` i `logic/EssenceGame.kt`.
+
+## Trudne plansze
+
+Nad listą plansz wolnej gry wybierasz plansze: Zwykłe, Trudne albo Bardzo trudne. Gra zapamiętuje wybór.
+Trudna plansza nadal rozwiązuje się bez zgadywania, ale częściej wymaga połączenia dwóch liczb albo licznika min.
+Wybór działa w zwykłej wolnej grze i w Esencji, na każdym rozmiarze oprócz Tiny. Zastygła kula, Pogoń i gra dla dwóch graczy zawsze mają zwykłe plansze.
+
+Generator najpierw układa zwykłą planszę bez zgadywania. Potem przesuwa pojedyncze miny o najwyżej dwa pola i zostawia ruch, gdy plansza wciąż rozwiązuje się z tego samego startu, a solver potrzebuje co najmniej tylu kroków rozumowania (użyć dwóch liczb naraz albo licznika min).
+Przesunięta mina zostaje w swoim pokoju, a otwarcie startu nie maleje. Szukanie kończy się po osiągnięciu celu albo po limicie prób.
+Cele i limity per rozmiar leżą w `GameConstants.kt` (`hardRoomReasoning`, `hardOpenReasoning`, `hardMaxProposals`). Bardzo trudne celują w pełną wartość, Trudne w dwie trzecie. Poziom 1 (jedna trzecia) istnieje w kodzie bez pozycji w menu.
+Trudna plansza ma wersję generatora 3 (`FreeGameSpec.GENERATOR_HARD`) i zapisuje poziom, więc wznowiona po zamknięciu aplikacji gra wraca na tę samą planszę.
+
+Każdy poziom ma osobne rekordy i osobne działy statystyk, także w Esencji. Rekordy zwykłych plansz się nie zmieniają.
+Czasy z menu (`best_time_*`) i ich synchronizacja ze statystykami dotyczą tylko zwykłych plansz bez autopilota.
+Wersje sprzed trudnych plansz pomijają ich wpisy w statystykach i w kopii zapasowej.
 
 ## Rozmiary planszy
 

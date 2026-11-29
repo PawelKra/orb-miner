@@ -45,8 +45,10 @@ import com.example.spheresweeper.ui.theme.themeColors
 import kotlin.math.roundToInt
 
 /**
- * Statistics of finished games: a free-play section with one card per board size, a section of the
- * "Esencja" games per board size (shown only once such a game is finished), a campaign section with
+ * Statistics of finished games: a free-play section with one card per board size, sections of the
+ * free games on hard boards per hardness and board size, a section of the "Esencja" games per board
+ * size and sections of the "Esencja" games on hard boards per hardness (each shown only once such a
+ * game is finished), a campaign section with
  * one card per branch (the trunk is a card of its own) and a section of frozen puzzles with one card
  * per board size. Only sizes and branches with at least one finished game get a card; a section
  * without any shows a short note, and with no games at all the screen shows a single empty-state
@@ -84,7 +86,21 @@ fun StatsScreen(stats: GameStats, bestTimes: Map<BoardSize, Long>, onBack: () ->
                     } else {
                         FreeSection(stats, bestTimes)
                         Spacer(Modifier.height(20.dp))
-                        EssenceSection(stats)
+                        val freeName = stringResource(R.string.menu_free_play)
+                        for (level in 1..BoardSize.HARD_LEVELS) {
+                            val title = stringResource(
+                                R.string.stats_hard_section, freeName, stringResource(hardnessNameRes(level)),
+                            )
+                            OptionalSizeSection(title) { stats.totals(it, level) }
+                        }
+                        val essenceName = stringResource(R.string.stats_essence_section)
+                        OptionalSizeSection(essenceName) { stats.essenceTotals(it) }
+                        for (level in 1..BoardSize.HARD_LEVELS) {
+                            val title = stringResource(
+                                R.string.stats_hard_section, essenceName, stringResource(hardnessNameRes(level)),
+                            )
+                            OptionalSizeSection(title) { stats.essenceTotals(it, level) }
+                        }
                         CampaignSection(stats)
                         Spacer(Modifier.height(20.dp))
                         FrozenSection(stats)
@@ -172,24 +188,26 @@ private fun ColumnScope.FreeSection(stats: GameStats, bestTimes: Map<BoardSize, 
 }
 
 /**
- * Free games of the "Esencja" mode, one card per board size, apart from the ordinary free games. The
- * section shows only once some Essence game is finished, so a player who never tried the mode does not
- * see it.
+ * Free games of one kind kept apart from the plain free games, one card per board size with the totals
+ * [totalsOf] gives: the "Esencja" games, or the games on hard boards of one hardness, with or without
+ * the autopilot. The section titled [title] shows only once such a game is finished, so a player who
+ * never tried the mode or the hardness does not see it.
  */
 @Composable
-private fun ColumnScope.EssenceSection(stats: GameStats) {
+private fun ColumnScope.OptionalSizeSection(title: String, totalsOf: (BoardSize) -> StatsTotals) {
     val colors = themeColors
     val sizes = BoardSize.values()
-    val played = sizes.indices.filter { stats.essenceTotals(sizes[it]).played > 0 }
+    val played = sizes.indices.filter { totalsOf(sizes[it]).played > 0 }
     if (played.isEmpty()) return
-    StatsSectionTitle(stringResource(R.string.stats_essence_section))
+    StatsSectionTitle(title)
     for (index in played) {
         val size = sizes[index]
+        val totals = totalsOf(size)
         TotalsCard(
             name = stringResource(boardNameRes(size)),
             accent = boardAccent(index, sizes.size, colors),
-            totals = stats.essenceTotals(size),
-            bestTimeMillis = stats.essenceTotals(size).bestTimeMillis,
+            totals = totals,
+            bestTimeMillis = totals.bestTimeMillis,
         )
         Spacer(Modifier.height(10.dp))
     }

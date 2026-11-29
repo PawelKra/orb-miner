@@ -196,12 +196,7 @@ data class SaveBackup(
         }
 
         /** Games played over every statistics key of [text], 0 for null or unreadable text. */
-        private fun gamesPlayed(text: String?): Long {
-            val stats = GameStats.parse(text)
-            val keys = BoardSize.values().map { StatsKey.FreeSize(it) } + Branch.values().map { StatsKey.CampaignBranch(it) } +
-                BoardSize.values().map { StatsKey.FrozenSize(it) } + BoardSize.values().map { StatsKey.EssenceSize(it) }
-            return keys.sumOf { stats.totals(it).played.toLong() }
-        }
+        private fun gamesPlayed(text: String?): Long = GameStats.parse(text).gamesPlayed
 
         private fun parseFlag(text: String): Boolean? = when (text.trim()) {
             "true" -> true

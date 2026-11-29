@@ -79,19 +79,28 @@ class ZombieTrailTest {
         assertEquals(10.0 + 9.0, trail.secondsToOverrun(), 1e-9)
     }
 
+    /**
+     * 0 - {1, 5}, 1 - {2 mine, 3 - 4}, 5 - 2: the start 0 opens the 1 on cell 1 and the 1 on cell 5. The
+     * only covered cell next to 5 is 2, so the shown numbers prove the mine there, and then cell 3 safe.
+     */
+    private fun provenFlagBoard(): Pair<MinesweeperBoard, Array<IntArray>> {
+        val links = graph(6, 0 to 1, 0 to 5, 1 to 2, 1 to 3, 3 to 4, 2 to 5)
+        return board(links, intArrayOf(2), 0) to links
+    }
+
     @Test
-    fun aNumberWithAllItsMinesFlaggedIsABarricade() {
-        // 0 - 1 - {2 mine, 3 - 4}: the start 0 opens itself and the 1 on cell 1.
-        val links = graph(5, 0 to 1, 1 to 2, 1 to 3, 3 to 4)
-        val board = board(links, intArrayOf(2), 0)
-        assertTrue(board.isRevealed(1) && !board.isRevealed(3))
+    fun aNumberWithAllItsMinesProvenAndFlaggedIsABarricade() {
+        val (board, links) = provenFlagBoard()
+        assertTrue(board.isRevealed(1) && board.isRevealed(5) && !board.isRevealed(3))
         val trail = ZombieTrail(board, links, 0, unitsPerSecond = 1.0, startDelayMillis = 0L)
         assertEquals(ZombieTrail.NUMBER_COST, trail.cost(1), 0.0)
-        assertEquals(1.5, trail.unitsToOverrun(), 1e-9)
+        // The zero 0 and the numbers 1 and 5, both frontier cells.
+        assertEquals(2.5, trail.unitsToOverrun(), 1e-9)
 
         board.toggleFlag(2)
         assertEquals(ZombieTrail.BARRICADE_COST, trail.cost(1), 0.0)
         assertTrue("cell 3 is still covered without a flag", trail.isFrontier(1))
+        assertFalse("the flag leaves nothing to act on next to cell 5", trail.isFrontier(5))
         assertEquals(3.5, trail.unitsToOverrun(), 1e-9)
         trail.advance(3_000L)
         assertFalse(trail.isOverrun)
@@ -101,13 +110,40 @@ class ZombieTrailTest {
 
     @Test
     fun aWrongFlagDoesNotMakeABarricade() {
-        val links = graph(5, 0 to 1, 1 to 2, 1 to 3, 3 to 4)
-        val board = board(links, intArrayOf(2), 0)
+        val (board, links) = provenFlagBoard()
         val trail = ZombieTrail(board, links, 0, unitsPerSecond = 1.0, startDelayMillis = 0L)
         board.toggleFlag(3)
         assertEquals(ZombieTrail.NUMBER_COST, trail.cost(1), 0.0)
-        // The right flag next to the wrong one still makes it a barricade.
+        // The proven flag next to the wrong one still makes it a barricade.
         board.toggleFlag(2)
+        assertEquals(ZombieTrail.BARRICADE_COST, trail.cost(1), 0.0)
+    }
+
+    @Test
+    fun aRightFlagTheBoardDoesNotProveMakesNoBarricade() {
+        // 0 - 1 - {2 mine, 3 - 4}: the 1 on cell 1 leaves the mine on 2 or 3, so a flag on 2 is a guess.
+        val links = graph(5, 0 to 1, 1 to 2, 1 to 3, 3 to 4)
+        val board = board(links, intArrayOf(2), 0)
+        val trail = ZombieTrail(board, links, 0, unitsPerSecond = 1.0, startDelayMillis = 0L)
+        board.toggleFlag(2)
+        assertEquals("a guessed right flag", ZombieTrail.NUMBER_COST, trail.cost(1), 0.0)
+        val right = trail.unitsToOverrun()
+        board.toggleFlag(2)
+        board.toggleFlag(3)
+        assertEquals("a guessed wrong flag", ZombieTrail.NUMBER_COST, trail.cost(1), 0.0)
+        assertEquals("the horde cannot tell the right guess from the wrong one", right, trail.unitsToOverrun(), 1e-9)
+    }
+
+    @Test
+    fun aFlagCountsOnceARevealProvesIt() {
+        // 0 - 1 - {2 mine, 3}, 3 - 4 - 5, 4 - 2: from 0 the flag on 2 is a guess. Opening 3 leaves 2 the
+        // only covered cell next to the 1 on cell 1, which proves the mine.
+        val links = graph(6, 0 to 1, 1 to 2, 1 to 3, 3 to 4, 4 to 5, 4 to 2)
+        val board = board(links, intArrayOf(2), 0)
+        val trail = ZombieTrail(board, links, 0, unitsPerSecond = 1.0, startDelayMillis = 0L)
+        board.toggleFlag(2)
+        assertEquals(ZombieTrail.NUMBER_COST, trail.cost(1), 0.0)
+        assertEquals(MoveResult.REVEALED, board.reveal(3))
         assertEquals(ZombieTrail.BARRICADE_COST, trail.cost(1), 0.0)
     }
 

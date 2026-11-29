@@ -48,6 +48,15 @@ class GamePreferences(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_ESSENCE, value) }
 
     /**
+     * Hardness of the boards of free games started from the menu
+     * ([com.example.spheresweeper.logic.FreeGameSpec.hardness]), 0 for plain boards and before the first
+     * choice; a stored value outside 0..[BoardSize.HARD_LEVELS] reads as 0.
+     */
+    var boardHardness: Int
+        get() = prefs.getInt(KEY_BOARD_HARDNESS, 0).takeIf { it in 0..BoardSize.HARD_LEVELS } ?: 0
+        set(value) = prefs.edit { putInt(KEY_BOARD_HARDNESS, value) }
+
+    /**
      * Board size last chosen for a two-player match, stored by its name, or null before the first choice
      * and for a name this version does not know.
      */
@@ -119,6 +128,35 @@ class GamePreferences(context: Context) {
             return BoardSize.values().firstOrNull { it.name == name }
         }
         set(value) = prefs.edit { putString(KEY_ZOMBIE_SIZE, value?.name) }
+
+    /**
+     * Zombie pursuit in progress since the player's first move and not recorded yet, or null. Stored as
+     * `<BoardSize>,<game id>`; text this version cannot read gives null. It is no result or setting, so
+     * the backup file leaves it out.
+     */
+    val zombiePursuit: ZombiePursuit?
+        get() {
+            val parts = prefs.getString(KEY_ZOMBIE_PURSUIT, null)?.split(",") ?: return null
+            if (parts.size != 2) return null
+            val size = BoardSize.values().firstOrNull { it.name == parts[0] } ?: return null
+            val gameId = parts[1].toIntOrNull() ?: return null
+            return ZombiePursuit(size, gameId)
+        }
+
+    /** Stores a zombie pursuit on [size], game [gameId] of the view model, as in progress ([zombiePursuit]). */
+    fun markZombiePursuit(size: BoardSize, gameId: Int) {
+        prefs.edit { putString(KEY_ZOMBIE_PURSUIT, "${size.name},$gameId") }
+    }
+
+    /**
+     * Removes the stored zombie pursuit, any one when [gameId] is null, otherwise only that game's;
+     * writes nothing when there is nothing to remove.
+     */
+    fun clearZombiePursuit(gameId: Int? = null) {
+        if (!prefs.contains(KEY_ZOMBIE_PURSUIT)) return
+        if (gameId != null && zombiePursuit?.gameId != gameId) return
+        prefs.edit { remove(KEY_ZOMBIE_PURSUIT) }
+    }
 
     /** Best time in milliseconds for [size], or null when the board was never won. */
     fun bestTimeMillis(size: BoardSize): Long? {
@@ -217,10 +255,15 @@ class GamePreferences(context: Context) {
         const val KEY_FROZEN_SIZE = "frozen_size"
         const val KEY_RANDOM_WALLS = "random_walls"
         const val KEY_ESSENCE = "essence_mode"
+        const val KEY_BOARD_HARDNESS = "board_hardness"
         const val KEY_GAME_STATS = "game_stats"
         const val KEY_SAVED_GAME = "saved_game"
         const val KEY_ZOMBIE_PROGRESS = "zombie_progress"
         const val KEY_ZOMBIE_SIZE = "zombie_size"
+        const val KEY_ZOMBIE_PURSUIT = "zombie_pursuit"
         const val NO_TIME = -1L
     }
 }
+
+/** A zombie pursuit in progress: its board [size] and the [gameId] it had in the view model. */
+data class ZombiePursuit(val size: BoardSize, val gameId: Int)

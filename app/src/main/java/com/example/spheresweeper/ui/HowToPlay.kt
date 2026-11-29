@@ -56,7 +56,7 @@ import android.graphics.Canvas as NativeCanvas
 
 /**
  * "How to play": the goal of the game, then a legend of the cell types and the rules of the "Esencja"
- * mode, the two-player modes, the frozen puzzles and the zombie pursuit. Each legend entry shows a
+ * mode, the hard boards, the two-player modes, the frozen puzzles and the zombie pursuit. Each legend entry shows a
  * small flat patch of cells drawn in the current theme's ball colours, with the same marks the ball
  * shows ([CellDecals]), next to a title and a short explanation. Back returns to the menu.
  */
@@ -94,6 +94,8 @@ fun HowToPlayScreen(vm: GameViewModel) {
                     }
                     Spacer(Modifier.height(10.dp))
                     TextPanel(R.string.how_to_essence_title, R.string.how_to_essence)
+                    Spacer(Modifier.height(10.dp))
+                    TextPanel(R.string.how_to_hard_title, R.string.how_to_hard)
                     Spacer(Modifier.height(10.dp))
                     TextPanel(R.string.how_to_match_title, R.string.how_to_match)
                     Spacer(Modifier.height(10.dp))
