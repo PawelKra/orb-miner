@@ -222,7 +222,9 @@ class SphereInputController(
             val dx = x - heldX
             val dy = y - heldY
             val sameSpot = cell == heldCell || dx * dx + dy * dy <= doubleTapSlop * doubleTapSlop
-            if (cell >= 0 && sameSpot) {
+            // A second tap near the first acts on the first tap's cell, even when it lands just off the
+            // ball: a double tap never falls back to a reveal.
+            if (sameSpot) {
                 val target = heldCell
                 val game = heldGame
                 dropHeldTap()

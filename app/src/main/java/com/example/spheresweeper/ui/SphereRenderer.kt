@@ -38,7 +38,7 @@ import kotlin.random.Random
  * upright as the cell shape allows. Far cells show their number in gold
  * inside a gold ring. Line cells show their number in turquoise with an arrow fixed on the ball that
  * points at the edge their row starts through; once revealed, a faint line runs through the row. A
- * revealed line cell whose row holds no mine shows only a turquoise 0: no arrow, no row line.
+ * revealed line cell whose row holds no mine shows a turquoise 0 with its arrow, but no row line.
  * Walls are glowing lines along cell edges, drawn on top of the cells and the row lines.
  *
  * Ocean cells are water with a soft sheen, two short waves and no border; a heavy coastline runs along
@@ -122,9 +122,13 @@ class SphereRenderer(
     private val decalDst = FloatArray(8)
     private val decalMatrix = Matrix()
 
-    // Corners of the cell last passed to buildCellPath: rotated model space (x,y,z) and screen (x,y).
-    private val cellWorld: FloatArray
-    private val cellScreen: FloatArray
+    /**
+     * Projected corners, indexed like [corners]: rotated model space (x,y,z) and screen (x,y). Valid in
+     * the current frame for every cell passed to [buildCellPath]; the later passes of the frame read
+     * them instead of projecting the corners again.
+     */
+    private val cornerWorld = FloatArray(corners.size)
+    private val cornerScreen = FloatArray(corners.size / 3 * 2)
 
     /** Edge index the digit of each cell is aligned to, -1 before the first draw; gives the choice hysteresis. */
     private val digitEdge = IntArray(cellCount) { -1 }
@@ -266,11 +270,6 @@ class SphereRenderer(
     private val cfColor = IntArray(CONFETTI_COUNT)
 
     init {
-        var most = 0
-        for (i in 0 until cellCount) most = max(most, cornerStart[i + 1] - cornerStart[i])
-        cellWorld = FloatArray(most * 3)
-        cellScreen = FloatArray(most * 2)
-
         for (i in 0 until cellCount) {
             val o = i * 3
             val cx = centers[o]
@@ -546,16 +545,15 @@ class SphereRenderer(
         for (k in 0 until count) order[k] = keys[k].toInt()
     }
 
-    /** Projects the corners of [cell] and rebuilds [path] from them. */
+    /** Projects the corners of [cell] into [cornerWorld] and [cornerScreen] and rebuilds [path] from them. */
     private fun buildCellPath(cell: Int) {
         val m = matrix
         val d = SphereCamera.DISTANCE
         val start = cornerStart[cell]
-        val count = cornerStart[cell + 1] - start
-        path.reset()
-        var p = start * 3
-        var j = 0
-        while (j < count) {
+        val end = cornerStart[cell + 1]
+        var k = start
+        while (k < end) {
+            val p = k * 3
             val x = corners[p]
             val y = corners[p + 1]
             val z = corners[p + 2]
@@ -563,16 +561,27 @@ class SphereRenderer(
             val wy = m[3] * x + m[4] * y + m[5] * z
             val wz = m[6] * x + m[7] * y + m[8] * z
             val s = frameFocal / (d - wz)
-            val sx = frameCx + wx * s
-            val sy = frameCy - wy * s
-            if (j == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
-            cellWorld[j * 3] = wx
-            cellWorld[j * 3 + 1] = wy
-            cellWorld[j * 3 + 2] = wz
-            cellScreen[j * 2] = sx
-            cellScreen[j * 2 + 1] = sy
-            p += 3
-            j++
+            cornerWorld[p] = wx
+            cornerWorld[p + 1] = wy
+            cornerWorld[p + 2] = wz
+            cornerScreen[k * 2] = frameCx + wx * s
+            cornerScreen[k * 2 + 1] = frameCy - wy * s
+            k++
+        }
+        rebuildCellPath(cell)
+    }
+
+    /** Rebuilds [path] from the screen corners of [cell] that [buildCellPath] projected in this frame. */
+    private fun rebuildCellPath(cell: Int) {
+        val start = cornerStart[cell]
+        val end = cornerStart[cell + 1]
+        path.reset()
+        var k = start
+        while (k < end) {
+            val sx = cornerScreen[k * 2]
+            val sy = cornerScreen[k * 2 + 1]
+            if (k == start) path.moveTo(sx, sy) else path.lineTo(sx, sy)
+            k++
         }
         path.close()
     }
@@ -603,18 +612,20 @@ class SphereRenderer(
 
     /**
      * Decal aligned to the cell edge that is most horizontal on screen (digits, padlocks, flags, mines). Must follow
-     * buildCellPath(cell), which fills the corner buffers. The previous choice is kept until another
-     * edge is clearly more horizontal, so the digit does not flicker between two equally good edges.
+     * buildCellPath(cell) in the same frame, which fills the corner buffers. The previous choice is kept
+     * until another edge is clearly more horizontal, so the digit does not flicker between two equally
+     * good edges.
      */
     private fun setupAlignedDecal(cell: Int): Boolean {
-        val count = cornerStart[cell + 1] - cornerStart[cell]
+        val start = cornerStart[cell]
+        val count = cornerStart[cell + 1] - start
         if (count < 3) return false
         var best = -1
         var bestScore = Float.MAX_VALUE
         var previousScore = Float.MAX_VALUE
         val previous = digitEdge[cell]
         for (j in 0 until count) {
-            val score = edgeSlope(j, if (j + 1 < count) j + 1 else 0)
+            val score = edgeSlope(start + j, start + (if (j + 1 < count) j + 1 else 0))
             if (score < bestScore) {
                 bestScore = score
                 best = j
@@ -624,14 +635,14 @@ class SphereRenderer(
         if (best < 0) return false
         if (previous in 0 until count && previousScore <= bestScore + EDGE_HYSTERESIS) best = previous
         digitEdge[cell] = best
-        val a = best
-        val b = if (best + 1 < count) best + 1 else 0
+        val a = start + best
+        val b = start + (if (best + 1 < count) best + 1 else 0)
 
         // Edge direction in rotated model space, oriented to point right on screen.
-        var ex = cellWorld[b * 3] - cellWorld[a * 3]
-        var ey = cellWorld[b * 3 + 1] - cellWorld[a * 3 + 1]
-        var ez = cellWorld[b * 3 + 2] - cellWorld[a * 3 + 2]
-        if (cellScreen[b * 2] < cellScreen[a * 2]) {
+        var ex = cornerWorld[b * 3] - cornerWorld[a * 3]
+        var ey = cornerWorld[b * 3 + 1] - cornerWorld[a * 3 + 1]
+        var ez = cornerWorld[b * 3 + 2] - cornerWorld[a * 3 + 2]
+        if (cornerScreen[b * 2] < cornerScreen[a * 2]) {
             ex = -ex
             ey = -ey
             ez = -ez
@@ -702,10 +713,13 @@ class SphereRenderer(
         )
     }
 
-    /** |sin| of the screen angle between edge (a, b) and the horizontal; MAX_VALUE for a degenerate edge. */
+    /**
+     * |sin| of the screen angle between the edge from corner index [a] to corner index [b] and the
+     * horizontal; MAX_VALUE for a degenerate edge.
+     */
     private fun edgeSlope(a: Int, b: Int): Float {
-        val dx = cellScreen[b * 2] - cellScreen[a * 2]
-        val dy = cellScreen[b * 2 + 1] - cellScreen[a * 2 + 1]
+        val dx = cornerScreen[b * 2] - cornerScreen[a * 2]
+        val dy = cornerScreen[b * 2 + 1] - cornerScreen[a * 2 + 1]
         val len = sqrt(dx * dx + dy * dy)
         return if (len < 1e-3f) Float.MAX_VALUE else abs(dy) / len
     }
@@ -761,7 +775,9 @@ class SphereRenderer(
         val rz = rotated[o + 2]
         val fc = facing[cell]
         val projR = cellRadius[cell] * frameFocal / (SphereCamera.DISTANCE - rz)
-        buildCellPath(cell)
+        // The fill pass projects the corners and builds the outline; the decal pass that follows in the
+        // same frame needs only the projected corners, which are still valid.
+        if (fill) buildCellPath(cell)
 
         // Lambert + Blinn specular + rim term, evaluated once per cell.
         val lambert = max(0f, rx * LIGHT_X + ry * LIGHT_Y + rz * LIGHT_Z)
@@ -1008,7 +1024,8 @@ class SphereRenderer(
         for (k in 0 until visible) {
             val cell = order[k]
             if (!isEmptyRevealed(cell, board, layout)) continue
-            buildCellPath(cell)
+            // The fill pass has projected the corners of this cell in this frame.
+            rebuildCellPath(cell)
             val projR = cellRadius[cell] * frameFocal / (SphereCamera.DISTANCE - rotated[cell * 3 + 2])
             val width = borderWidth(projR)
             canvas.save()
@@ -1023,10 +1040,10 @@ class SphereRenderer(
                 val other = edgeNeighbor[start + j]
                 if (layout != null && !layout.isPresent(other)) continue
                 if (isEmptyRevealed(other, board, layout)) continue
-                val next = if (j + 1 < count) j + 1 else 0
+                val a = (start + j) * 2
+                val b = (start + (if (j + 1 < count) j + 1 else 0)) * 2
                 canvas.drawLine(
-                    cellScreen[j * 2], cellScreen[j * 2 + 1], cellScreen[next * 2], cellScreen[next * 2 + 1],
-                    sharedBorderPaint,
+                    cornerScreen[a], cornerScreen[a + 1], cornerScreen[b], cornerScreen[b + 1], sharedBorderPaint,
                 )
             }
             canvas.restore()

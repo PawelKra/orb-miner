@@ -69,9 +69,9 @@ Gra zapisuje najlepszy czas dla każdego rozmiaru planszy.
 
 ## Pomoc w grze
 
-Ekran „Jak grać” w menu opisuje cel gry i każdy typ pola z rysunkiem.
-Gdy plansza pierwszy raz pokazuje typ pola, którego jeszcze nie znasz, przed pierwszym ruchem gra wyświetla jego kartę nowości. Gra zapamiętuje obejrzane karty.
-Przycisk „?” w czasie gry pokazuje karty wszystkich typów pól bieżącej planszy i na ten czas zatrzymuje zegar. Na planszy z samymi liczbami i flagami przycisku nie ma.
+Ekran „Jak grać” w menu opisuje cel gry, każdy typ pola z rysunkiem i zasady obu trybów gry dla dwóch graczy.
+Karty typów pól nie otwierają się same: przycisk „?” w czasie gry otwiera po kolei karty wszystkich typów pól bieżącej planszy, z tym samym rysunkiem i opisem co ekran „Jak grać”.
+Gdy karta jest otwarta, zegar stoi, a kula nie przyjmuje ruchów. Na planszy z samymi liczbami i flagami przycisku nie ma.
 
 ## Rozmiary planszy
 

@@ -285,6 +285,7 @@ class FreeGameTest {
                     val mines = size.minesFor(layout)
                     val generated = NoGuessGenerator.generate(
                         layout, mines, random, size.locks, forbidEmptyLines = spec.rooms == 0,
+                        regionRepairs = spec.generator >= FreeGameSpec.GENERATOR_REGION_REPAIRS,
                     )
                     assertEquals("$label present", layout.presentMask().toList(), drawn.layout.presentMask().toList())
                     assertArrayEquals("$label mines", generated.mines, drawn.mines)

@@ -1,5 +1,6 @@
 package com.example.spheresweeper.logic
 
+import java.util.concurrent.CancellationException
 import kotlin.random.Random
 
 /** A mine layout that [LogicSolver] clears from [start] without guessing. */
@@ -117,7 +118,27 @@ object NoGuessGenerator {
      * With the flag off (the default) nothing of this runs and the draws are exactly those of earlier
      * versions, which keeps released campaign levels as they are.
      *
+     * With [regionRepairs] on a board with rooms, moved mines stay in their own region whenever it has
+     * room for them, so the regions keep about the mines they were drawn with, and a repair always tries
+     * to empty the stuck constraint first. Without the flag a repair may fill a room's entrance with mines
+     * taken from rooms not yet seen, and emptying pushes mines into those rooms: a filled entrance hides
+     * the room behind it, [Work.unblock] moves one of its mines away, the next repair fills it again, and
+     * most drawn layouts use up all [DEFAULT_MAX_REPAIRS] steps, while the last rooms reached fill up
+     * with mines. With the flag:
+     * - a repair moves every mine of the stuck constraint's unknown cells onto a safe unknown cell of the
+     *   same region outside those cells, preferring cells no revealed number sees; only when some region
+     *   lacks such cells does it fall back to the choice made without the flag;
+     * - [Work.unblock] moves the blocking mine onto a safe unknown cell of its own region, or of any
+     *   region when its own has none.
+     * The flag changes nothing on a board without rooms. Off (the default), the draws are those of
+     * earlier versions; campaign levels never set it. Free games set it from
+     * [FreeGameSpec.GENERATOR_REGION_REPAIRS] on, see [FreeGameSpec.generator].
+     *
+     * [cancelled] is asked before every drawn layout and every solver pass. Once it returns true the
+     * generator stops with a [CancellationException]; asking it draws nothing from [random].
+     *
      * @throws IllegalArgumentException when [forbidEmptyLines] is set on a [layout] with rooms.
+     * @throws CancellationException when [cancelled] returns true.
      */
     fun generate(
         layout: BoardLayout,
@@ -125,6 +146,8 @@ object NoGuessGenerator {
         random: Random = Random.Default,
         lockCount: Int = 0,
         forbidEmptyLines: Boolean = false,
+        regionRepairs: Boolean = false,
+        cancelled: () -> Boolean = { false },
     ): NoGuessLayout {
         require(!forbidEmptyLines || !layout.hasRooms) { "forbidEmptyLines needs a board without rooms" }
         val lines = if (forbidEmptyLines && layout.lineCount > 0) {
@@ -135,6 +158,7 @@ object NoGuessGenerator {
         return run(
             layout.scopes, mineCount, random, DEFAULT_MAX_REPAIRS, DEFAULT_MAX_LAYOUTS, layout.presentMask(),
             layout.portalMask(), lockCount, if (layout.hasRooms) RoomGates(layout) else null, lines,
+            regionRepairs, cancelled,
         )
     }
 
@@ -154,9 +178,12 @@ object NoGuessGenerator {
      * three quarters the number shows only when its surroundings are mostly solved, so it no longer
      * helps. With no locks requested nothing is drawn for them.
      *
+     * [cancelled] works as in the [BoardLayout] form of [generate].
+     *
      * @throws IllegalArgumentException when no start cell leaves room for [mineCount] mines.
      * @throws IllegalStateException when [maxLayouts] layouts all fail, which the board sizes of
      *   [BoardSize] with [BoardLayout.generate] do not reach in practice.
+     * @throws CancellationException when [cancelled] returns true.
      */
     fun generate(
         neighbors: Array<IntArray>,
@@ -167,8 +194,12 @@ object NoGuessGenerator {
         present: BooleanArray? = null,
         mineFree: BooleanArray? = null,
         lockCount: Int = 0,
+        cancelled: () -> Boolean = { false },
     ): NoGuessLayout =
-        run(neighbors, mineCount, random, maxRepairs, maxLayouts, present, mineFree, lockCount, null, null)
+        run(
+            neighbors, mineCount, random, maxRepairs, maxLayouts, present, mineFree, lockCount, null, null,
+            regionRepairs = false, cancelled = cancelled,
+        )
 
     /**
      * Most mines [generate] accepts on [layout] with [lockCount] locks: the room the best start cell
@@ -192,6 +223,7 @@ object NoGuessGenerator {
      * Both forms of [generate]: [gates] null for locks that count the whole board and any start cell,
      * otherwise for locks on gates and a start in the root region. [lines] lists the cells whose list
      * must hold at least one mine in the result (line cells with the flag of [generate]), null for none.
+     * [regionRepairs] and [cancelled] are those of [generate]; [regionRepairs] needs [gates] to matter.
      */
     private fun run(
         neighbors: Array<IntArray>,
@@ -204,13 +236,15 @@ object NoGuessGenerator {
         lockCount: Int,
         gates: RoomGates?,
         lines: IntArray?,
+        regionRepairs: Boolean,
+        cancelled: () -> Boolean,
     ): NoGuessLayout {
         val cellCount = neighbors.size
         require(mineCount >= 0) { "negative mine count $mineCount" }
         require(lockCount >= 0) { "negative lock count $lockCount" }
         require(present == null || present.size == cellCount) { "present needs $cellCount cells" }
         require(mineFree == null || mineFree.size == cellCount) { "mineFree needs $cellCount cells" }
-        val work = Work(neighbors, present, mineFree, gates)
+        val work = Work(neighbors, present, mineFree, gates, regionRepairs && gates != null)
         // A line cell as the start would have a mine-free list, so it is left out when lines must count a mine.
         val lineStart: BooleanArray? = lines?.let { cells ->
             BooleanArray(cellCount).also { mask -> for (cell in cells) mask[cell] = true }
@@ -244,6 +278,7 @@ object NoGuessGenerator {
         var failures = 0
         var attempt = 0
         while (true) {
+            if (cancelled()) throw CancellationException("layout generation cancelled after $attempt attempts")
             if (lockLimit > 0 && failures >= LOCK_LAYOUTS) {
                 lockLimit = work.dropLock(lockLimit, placed)
                 failures = 0
@@ -263,6 +298,7 @@ object NoGuessGenerator {
             var steps = 0
             var changed = false
             while (true) {
+                if (cancelled()) throw CancellationException("layout generation cancelled after $attempt attempts")
                 if (solver.run()) {
                     if (!changed) {
                         if (lines == null || !work.hasEmptyLine(lines)) {
@@ -407,12 +443,16 @@ object NoGuessGenerator {
         }
     }
 
-    /** Solver and scratch arrays reused across repairs and drawn layouts. */
+    /**
+     * Solver and scratch arrays reused across repairs and drawn layouts. [regionRepairs] (only with
+     * [gates]) keeps moved mines in their region, see [generate].
+     */
     private class Work(
         private val neighbors: Array<IntArray>,
         present: BooleanArray?,
         mineFree: BooleanArray?,
         private val gates: RoomGates?,
+        private val regionRepairs: Boolean,
     ) {
         private val cellCount = neighbors.size
         private val present: BooleanArray = present?.copyOf() ?: BooleanArray(cellCount) { true }
@@ -652,6 +692,11 @@ object NoGuessGenerator {
          * unknown cells in their list, picks one at random among those needing the fewest mine moves,
          * then empties or fills its unknown cells. Filling is skipped when one of those cells must stay
          * mine-free. Returns false when there is no such cell or not enough cells to swap with.
+         *
+         * With [regionRepairs] the chosen cell's unknown cells are always emptied first, each mine within
+         * its own region ([emptyInRegions]), even when filling would move fewer mines; the choice without
+         * the flag is the fallback when some region has no room for them. The cell is chosen as without
+         * the flag.
          */
         fun repair(random: Random): Boolean {
             watched.fill(false)
@@ -691,7 +736,9 @@ object NoGuessGenerator {
                 if (noMine[nb]) fixedSafe = true
             }
             val emptyFirst = mines <= unknown - mines
-            val done = if (fixedSafe) {
+            val done = if (regionRepairs && emptyInRegions(chosen, random)) {
+                true
+            } else if (fixedSafe) {
                 empty(chosen, mines, random)
             } else if (emptyFirst) {
                 empty(chosen, mines, random) || fill(chosen, unknown - mines, random)
@@ -710,8 +757,12 @@ object NoGuessGenerator {
          *
          * Such a mine sits in a coastal neck, on the far cell of a passage or in a row of mines across a
          * room: the land behind it is seen only by mines. Moving it lets the solver look past it.
+         *
+         * With [regionRepairs] the mine moves onto such a cell of its own region, or of any region when
+         * its own has none; the blocker is drawn before the cell.
          */
         fun unblock(layout: BooleanArray, random: Random): Boolean {
+            if (regionRepairs) return unblockInRegion(layout, random)
             var blockers = 0
             var spots = 0
             for (cell in 0 until cellCount) {
@@ -722,6 +773,33 @@ object NoGuessGenerator {
             if (blockers == 0 || spots == 0) return false
             layout[unwatched[random.nextInt(blockers)]] = false
             layout[nearby[random.nextInt(spots)]] = true
+            return true
+        }
+
+        /** [unblock] with [regionRepairs]. */
+        private fun unblockInRegion(layout: BooleanArray, random: Random): Boolean {
+            val region = checkNotNull(gates).region
+            var blockers = 0
+            for (cell in 0 until cellCount) {
+                layout[cell] = solver.isMine(cell)
+                if (solver.isMarked(cell) && solver.unknownNeighbors(cell) > 0) unwatched[blockers++] = cell
+            }
+            if (blockers == 0) return false
+            val blocker = unwatched[random.nextInt(blockers)]
+            var spots = 0
+            var own = 0
+            for (cell in 0 until cellCount) {
+                if (!solver.isUnknown(cell) || solver.isMine(cell) || noMine[cell]) continue
+                // Cells of the blocker's region gather at the front, the others behind them.
+                nearby[spots++] = cell
+                if (region[cell] == region[blocker]) {
+                    nearby[spots - 1] = nearby[own]
+                    nearby[own++] = cell
+                }
+            }
+            if (spots == 0) return false
+            layout[blocker] = false
+            layout[nearby[random.nextInt(if (own > 0) own else spots)]] = true
             return true
         }
 
@@ -771,6 +849,43 @@ object NoGuessGenerator {
             if (sources == 0) return false
             layout[unwatched[random.nextInt(sources)]] = false
             layout[nearby[random.nextInt(spots)]] = true
+            return true
+        }
+
+        /** Per region: mines of the target to move, and safe unknown cells outside the target that may take one. */
+        private val regionNeed = IntArray(gates?.regionSize?.size ?: 0)
+        private val regionSpace = IntArray(gates?.regionSize?.size ?: 0)
+
+        /**
+         * Moves every mine in the unknown cells of [cell] (the target) to a safe unknown cell of the same
+         * region outside the target, preferring cells no revealed number sees ([watched]). Moves nothing
+         * and returns false when some region has fewer such cells than target mines.
+         */
+        private fun emptyInRegions(cell: Int, random: Random): Boolean {
+            val region = checkNotNull(gates).region
+            regionNeed.fill(0)
+            regionSpace.fill(0)
+            for (nb in neighbors[cell]) {
+                if (target[nb] && solver.isMine(nb)) regionNeed[region[nb]]++
+            }
+            for (c in 0 until cellCount) {
+                if (target[c] || !solver.isUnknown(c) || solver.isMine(c) || noMine[c]) continue
+                regionSpace[region[c]]++
+            }
+            for (r in regionNeed.indices) {
+                if (regionNeed[r] > regionSpace[r]) return false
+            }
+            for (nb in neighbors[cell]) {
+                if (!target[nb] || !solver.isMine(nb)) continue
+                unwatchedCount = 0
+                nearbyCount = 0
+                for (c in 0 until cellCount) {
+                    if (region[c] != region[nb] || target[c] || !solver.isUnknown(c) || solver.isMine(c)) continue
+                    if (noMine[c]) continue
+                    if (watched[c]) nearby[nearbyCount++] = c else unwatched[unwatchedCount++] = c
+                }
+                solver.moveMine(nb, pick(0, random))
+            }
             return true
         }
 

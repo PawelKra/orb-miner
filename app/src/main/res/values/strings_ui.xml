@@ -115,6 +115,7 @@
     <string name="result_new_star_record">Nowy rekord gwiazdek!</string>
 
     <string name="loading">Budowanie kuli…</string>
+    <string name="loading_failed">Nie udało się zbudować planszy. Spróbuj ponownie.</string>
 
     <string name="how_to_title">Jak grać</string>
     <string name="how_to_card_subtitle">Zasady i znaczenie oznaczeń na polach</string>

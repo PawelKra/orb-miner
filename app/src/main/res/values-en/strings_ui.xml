@@ -105,6 +105,7 @@
     <string name="result_new_star_record">New star record!</string>
 
     <string name="loading">Building the sphere…</string>
+    <string name="loading_failed">Could not build the board. Try again.</string>
 
     <string name="how_to_title">How to play</string>
     <string name="how_to_card_subtitle">Rules and what the cell marks mean</string>

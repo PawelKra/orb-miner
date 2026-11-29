@@ -3,6 +3,7 @@ package com.example.spheresweeper.ui
 import android.app.Application
 import android.net.Uri
 import android.os.SystemClock
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -11,6 +12,8 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateMap
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.lifecycle.AndroidViewModel
 import com.example.spheresweeper.data.GamePreferences
 import com.example.spheresweeper.logic.BoardFeature
@@ -23,6 +26,7 @@ import com.example.spheresweeper.logic.FreeGame
 import com.example.spheresweeper.logic.FreeGameSpec
 import com.example.spheresweeper.logic.GameMode
 import com.example.spheresweeper.logic.GameRecord
+import com.example.spheresweeper.logic.GameSnapshot
 import com.example.spheresweeper.logic.GameStats
 import com.example.spheresweeper.logic.GameStatus
 import com.example.spheresweeper.logic.HintPicker
@@ -39,19 +43,28 @@ import com.example.spheresweeper.logic.MoveResult
 import com.example.spheresweeper.logic.NoGuessGenerator
 import com.example.spheresweeper.logic.RecordResult
 import com.example.spheresweeper.logic.SaveBackup
+import com.example.spheresweeper.logic.SnapshotAction
+import com.example.spheresweeper.logic.SnapshotMatch
+import com.example.spheresweeper.logic.SnapshotMove
+import com.example.spheresweeper.logic.SnapshotView
 import com.example.spheresweeper.logic.SphereGeometry
 import com.example.spheresweeper.math.Quaternion
 import com.example.spheresweeper.ui.theme.GameTheme
 import com.example.spheresweeper.ui.theme.GameThemes
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.FileNotFoundException
 import kotlin.math.acos
 import kotlin.math.pow
 import kotlin.math.sqrt
@@ -129,6 +142,27 @@ enum class BackupResult { EXPORTED, EXPORT_FAILED, IMPORTED, IMPORT_FAILED, IMPO
 /** Score change [points] of the move [id] of a war, made by [player]; see [GameViewModel.matchPoints]. */
 data class MatchPoints(val id: Int, val player: Int, val points: Int)
 
+/** Data of the result card of a finished game, taken once when it ends; see [GameViewModel.gameResult]. */
+sealed class GameResult {
+    data class Free(val won: Boolean, val timeMillis: Long, val newBest: Boolean, val bestMillis: Long?) : GameResult()
+
+    data class Level(
+        val level: LevelSpec,
+        val won: Boolean,
+        val record: RecordResult?,
+        val timeMillis: Long,
+        val hasNext: Boolean,
+    ) : GameResult()
+
+    data class Match(
+        val mode: MatchMode,
+        val leader: Int,
+        val firstScore: Int,
+        val secondScore: Int,
+        val unownedMines: Int,
+    ) : GameResult()
+}
+
 /**
  * Feature cards of the current board, opened from the HUD and shown over the board one at a time:
  * [features] in order, [index] the one on screen.
@@ -172,6 +206,25 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
      */
     private val matchOrientations = Array(MatchEngine.PLAYERS) { Quaternion() }
     private val matchZooms = FloatArray(MatchEngine.PLAYERS) { 1f }
+
+    /**
+     * Every move of the current game that changed the board, in order. Replayed on the same board rebuilt
+     * from its spec, it gives back the board on screen; see [saveGameInProgress].
+     */
+    private val moveLog = ArrayList<SnapshotMove>()
+
+    /** Spec the board of the current free game or match was built from; null for a campaign level. */
+    private var boardSpec: FreeGameSpec? = null
+
+    /** True between [pauseInBackground] and [resumeFromBackground]. */
+    private var inBackground = false
+
+    /**
+     * Text of the stored game that [restoreSavedGame] is loading, or null. The stored copy is removed
+     * when the load starts, so a game that cannot be shown never comes back on the next start; should
+     * the app stop before the load ends, [saveGameInProgress] writes this text back.
+     */
+    private var restoringText: String? = null
 
     var screen by mutableStateOf(Screen.MENU)
         private set
@@ -292,6 +345,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     var lastRecord by mutableStateOf<RecordResult?>(null)
         private set
 
+    /**
+     * Result card data of the game or match that has just ended, taken when it ended ([resultOf]), so
+     * that neither "Next level", which switches [config] and clears [lastRecord] before the next board
+     * is ready, nor a recreated game screen (a rotation) changes what the card shows. Null while playing;
+     * a new board ([newBoard]) or a cleared one ([clearBoard]) removes it.
+     */
+    var gameResult by mutableStateOf<GameResult?>(null)
+        private set
+
     /** Features of the current board, in [BoardFeature] order; empty while no board exists. */
     var boardFeatures by mutableStateOf<List<BoardFeature>>(emptyList())
         private set
@@ -359,8 +421,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     private var timerStartRealtime = 0L
 
-    /** elapsedRealtime when feature cards paused the running timer; 0 while it is not paused. */
+    /**
+     * elapsedRealtime when feature cards or the app going to the background paused the running timer;
+     * 0 while it is not paused.
+     */
     private var pausedAtRealtime = 0L
+
+    /** True while the timer stands because the app is in the background; see [pauseInBackground]. */
+    private var pausedInBackground = false
 
     /** Current status; reading it subscribes the caller to board changes. */
     val status: GameStatus
@@ -369,11 +437,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             return board?.status ?: GameStatus.READY
         }
 
-    /** Mines minus flags; reading it subscribes the caller to board changes. */
+    /**
+     * Mines minus flags, and 0 once the game is won, since every mine is then known even where no flag
+     * stands; reading it subscribes the caller to board changes.
+     */
     val minesRemaining: Int
         get() {
             boardVersion
-            return board?.minesRemaining ?: config.mines
+            val b = board ?: return config.mines
+            return if (b.status == GameStatus.WON) 0 else b.minesRemaining
         }
 
     /** Lives not yet lost; reading it subscribes the caller to board changes. */
@@ -516,6 +588,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val loading: Boolean get() = loadJob?.isActive == true
 
     /**
+     * True when the last [loadGame] could not build a board for [config]; the game screen then shows an
+     * error in place of the board, and the restart button tries again. A new load clears it.
+     */
+    var loadFailed by mutableStateOf(false)
+        private set
+
+    /**
      * Replaces the current game with a new one for [config], generated off the main thread. While it
      * loads, the timer stands and no move, hint or card applies.
      *
@@ -525,20 +604,29 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
      * Without [keepBoard] the board is cleared at once.
      *
      * The geometry comes from [geometryCache] or is built together with the game. A newer call, or
-     * leaving the game, cancels a load still running, and its result is dropped; a result for a
-     * config that is no longer current is dropped too.
+     * leaving the game ([backToMenu], [exitGame]), cancels a load still running, and its result is
+     * dropped; a result for a config that is no longer current is dropped too. When no board can be
+     * built ([buildGame] gives up), the board is cleared and [loadFailed] is set instead.
+     *
+     * With [restore] the board is not drawn anew but rebuilt from the stored game and brought to its
+     * stored state ([rebuildGame]); when that fails, the stored game is dropped and the menu opens.
+     * Without it the stored game, if any, belongs to the game being replaced and is removed.
      */
-    private fun loadGame(keepBoard: Boolean) {
+    private fun loadGame(keepBoard: Boolean, restore: GameSnapshot? = null) {
         val forConfig = config
         val walls = randomWalls
         val cached = geometryCache[forConfig.frequency]
         loadJob?.cancel()
+        restoringText = null
+        if (restore == null) prefs.clearSavedGame()
         cancelPendingHint()
         stopTimer()
         featureCards = null
         handoffTo = -1
         highlightCell = -1
         pausedAtRealtime = 0L
+        pausedInBackground = false
+        loadFailed = false
         if (!keepBoard) clearBoard(cached)
         loadJob = scope.launch {
             // A child of the load: cancelled with it, or once the new game is ready.
@@ -552,16 +640,104 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             }
             // withContext drops the result once this job is cancelled, so a newer load always wins.
             val (built, game) = withContext(Dispatchers.Default) {
+                ensureActive()
                 val g = cached ?: SphereGeometry.build(forConfig.frequency)
-                g to prepareGame(g, forConfig, walls)
+                ensureActive()
+                val prepared = if (restore != null) {
+                    rebuildGame(g, forConfig, restore, cancelled = { !isActive })
+                } else {
+                    buildGame(g, forConfig, walls)
+                }
+                g to prepared
             }
+            // A load cancelled while its result was on the way back changes nothing.
+            ensureActive()
             slow?.cancel()
             geometryCache[forConfig.frequency] = built
-            if (config == forConfig) {
+            restoringText = null
+            if (config != forConfig) return@launch
+            if (game != null) {
                 geometry = built
                 newBoard(game)
+            } else if (restore != null) {
+                prefs.clearSavedGame()
+                clearBoard(built)
+                screen = Screen.MENU
+            } else {
+                clearBoard(built)
+                loadFailed = true
             }
         }
+    }
+
+    /**
+     * The board of the stored game [saved] for [forConfig] on [g], rebuilt from its spec or level and
+     * brought to the stored state by replaying its moves ([GameSnapshot.replayOn]); a match gets its
+     * [MatchEngine] with the replayed turns and scores. Null when the board cannot be built, is not the
+     * stored one ([GameSnapshot.fingerprint]) or the moves do not replay. Touches no view-model state,
+     * so it runs off the main thread like [buildGame]. Cancellation is passed on: [cancelled] goes to
+     * [FreeGame.build], which stops with a [CancellationException] once it returns true.
+     */
+    private fun rebuildGame(
+        g: SphereGeometry,
+        forConfig: GameConfig,
+        saved: GameSnapshot,
+        cancelled: () -> Boolean,
+    ): PreparedGame? {
+        try {
+            val prepared = when (forConfig) {
+                is GameConfig.Level -> {
+                    val level = Campaign.buildLevel(forConfig.spec, g)
+                    PreparedGame(level.layout, level.board, level.start, null)
+                }
+                is GameConfig.Free, is GameConfig.Match -> {
+                    val spec = saved.freeGameSpec() ?: return null
+                    if (spec.size.frequency != forConfig.frequency) return null
+                    val game = FreeGame.build(spec, g, cancelled)
+                    PreparedGame(game.layout, game.board, game.start, game.spec)
+                }
+            }
+            if (GameSnapshot.fingerprint(prepared.board) != saved.fingerprint) return null
+            if (forConfig is GameConfig.Match) {
+                val engine = MatchEngine(prepared.board, forConfig.rules())
+                if (!saved.replayOn(engine)) return null
+                return PreparedGame(prepared.layout, prepared.board, prepared.start, prepared.spec, engine, saved)
+            }
+            if (!saved.replayOn(prepared.board)) return null
+            return PreparedGame(prepared.layout, prepared.board, prepared.start, prepared.spec, null, saved)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: RuntimeException) {
+            Log.w(LOG_TAG, "stored game could not be restored for $forConfig", e)
+            return null
+        }
+    }
+
+    /**
+     * [prepareGame] that never throws: a generator failure is retried with a fresh seed, up to
+     * [LOAD_ATTEMPTS] times for a free game or a match. A campaign level is built from its own seed, so
+     * it gets one attempt. Gives null when every attempt fails. Cancellation of the calling coroutine
+     * is passed on, and it is checked between attempts, so a cancelled load stops at the next one.
+     *
+     * Within an attempt the free-game generator asks the calling coroutine's context whether it is still
+     * active ([FreeGame.draw]), so a cancelled load stops inside the attempt too. The
+     * [CancellationException] it then throws is passed on, not counted as a failed attempt.
+     */
+    private suspend fun buildGame(g: SphereGeometry, forConfig: GameConfig, walls: Boolean): PreparedGame? {
+        val attempts = if (forConfig is GameConfig.Level) 1 else LOAD_ATTEMPTS
+        val context = currentCoroutineContext()
+        val cancelled = { !context.isActive }
+        repeat(attempts) {
+            context.ensureActive()
+            try {
+                return prepareGame(g, forConfig, walls, cancelled)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RuntimeException) {
+                Log.w(LOG_TAG, "board generation failed for $forConfig", e)
+            }
+        }
+        return null
     }
 
     /** Removes the board from view, so the game screen shows its loading text; [g] may be null. */
@@ -575,6 +751,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         handoffTo = -1
         boardFeatures = emptyList()
         highlightCell = -1
+        gameResult = null
     }
 
     fun openCampaign() {
@@ -591,18 +768,24 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         screen = Screen.STATS
     }
 
+    /** Opens the menu; a game left this way is over, so its stored copy is removed. */
     fun backToMenu() {
         loadJob?.cancel()
         cancelPendingHint()
         stopTimer()
+        prefs.clearSavedGame()
         screen = Screen.MENU
     }
 
-    /** Leaves the game screen: to the campaign map after a level, to the menu after a free game. */
+    /**
+     * Leaves the game screen: to the campaign map after a level, to the menu after a free game. The
+     * stored copy of the game is removed.
+     */
     fun exitGame() {
         loadJob?.cancel()
         cancelPendingHint()
         stopTimer()
+        prefs.clearSavedGame()
         screen = if (config is GameConfig.Level) Screen.CAMPAIGN else Screen.MENU
     }
 
@@ -697,7 +880,18 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     /** Writes the stored results and settings to [uri]; false when the file cannot be written. Blocking. */
     private fun writeBackup(uri: Uri): Boolean = try {
         val bytes = prefs.snapshot().encode().toByteArray(Charsets.UTF_8)
-        val stream = getApplication<Application>().contentResolver.openOutputStream(uri)
+        val resolver = getApplication<Application>().contentResolver
+        // "wt" truncates the file, so a shorter backup leaves no tail of an older, longer one. Some
+        // document providers reject that mode; they get plain "w", the default mode of openOutputStream.
+        val stream = try {
+            resolver.openOutputStream(uri, "wt")
+        } catch (e: IllegalArgumentException) {
+            resolver.openOutputStream(uri, "w")
+        } catch (e: FileNotFoundException) {
+            resolver.openOutputStream(uri, "w")
+        } catch (e: UnsupportedOperationException) {
+            resolver.openOutputStream(uri, "w")
+        }
         stream?.use { it.write(bytes) }
         stream != null
     } catch (e: Exception) {
@@ -831,7 +1025,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         match?.let { return matchMove(it, cell, MatchAction.REVEAL) }
         // The player opens the cell a hint waits to reveal: the hint has nothing left to do.
         if (cell == pendingHintCell) cancelPendingHint()
-        return afterMove(b.reveal(cell), Feedback.NONE)
+        return afterMove(revealOn(b, cell), Feedback.NONE)
     }
 
     /**
@@ -892,7 +1086,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         if (b.isRevealed(cell)) return chordOn(b, cell)
         // The player opens the cell a hint waits to reveal: the hint has nothing left to do.
         if (cell == pendingHintCell) cancelPendingHint()
-        return afterMove(b.reveal(cell), Feedback.NONE)
+        return afterMove(revealOn(b, cell), Feedback.NONE)
     }
 
     /**
@@ -916,10 +1110,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val g = geometry ?: return Feedback.NONE
         if (screen != Screen.GAME || b.status != GameStatus.PLAYING || hintsLeft <= 0) return Feedback.NONE
         if (loading || featureCards != null || match != null || pendingHintCell >= 0) return Feedback.NONE
-        val cell = HintPicker.pick(b, g.neighbors) { facing(g, it) }
+        val cell = HintPicker.pick(b, g.neighbors, layout?.portalMask()) { facing(g, it) }
         if (cell < 0) return Feedback.NONE
         hintsLeft--
-        if (b.isFlagged(cell)) b.toggleFlag(cell)
+        if (b.isFlagged(cell) && b.toggleFlag(cell)) logMove(SnapshotAction.FLAG, cell)
         onPlayerMove()
         boardVersion++
         startEffect(SphereEffect.HINT, cell)
@@ -948,7 +1142,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         if (cell < 0 || cell >= b.cellCount || screen != Screen.GAME || forGame != gameId) return Feedback.NONE
         if (loading || match != null || b.status != GameStatus.PLAYING) return Feedback.NONE
         if (!b.isPresent(cell) || b.isRevealed(cell) || b.isFlagged(cell) || b.isMine(cell)) return Feedback.NONE
-        return afterMove(b.reveal(cell), Feedback.CHORD)
+        return afterMove(revealOn(b, cell), Feedback.CHORD)
     }
 
     /** Drops a hint that still waits to reveal its cell; the hint stays spent. */
@@ -991,11 +1185,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             notifyOrientationChanged()
             return
         }
-        focusJob = scope.launch {
-            val start = SystemClock.uptimeMillis()
+        // Paced by the display's frame clock, one step per frame.
+        focusJob = scope.launch(AndroidUiDispatcher.Main) {
+            val start = withFrameNanos { it }
+            var frame = start
             var done = 0f
             while (true) {
-                val t = ((SystemClock.uptimeMillis() - start).toFloat() / FOCUS_MILLIS).coerceIn(0f, 1f)
+                val t = ((frame - start) / NANOS_PER_MILLI / FOCUS_MILLIS).coerceIn(0f, 1f)
                 val eased = 1f - (1f - t) * (1f - t) * (1f - t)
                 val step = total * eased - done
                 done += step
@@ -1003,7 +1199,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 orientation.preMultiply(focusRotation).normalize()
                 notifyOrientationChanged()
                 if (t >= 1f) break
-                delay(FRAME_MILLIS)
+                frame = withFrameNanos { it }
             }
         }
     }
@@ -1042,6 +1238,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             MatchAction.AUTO_CLAIM -> m.autoClaim(cell)
         }
         if (move.kind == MatchMoveKind.IGNORED) return ignored
+        logMove(SnapshotAction.of(action), cell)
         highlightCell = -1
         playerMoved = true
         if (m.rules is WarRules) {
@@ -1050,7 +1247,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         boardVersion++
         if (move.kind == MatchMoveKind.EXPLOSION) startEffect(SphereEffect.MINE_HIT, cell)
         if (move.matchOver) {
+            // A finished match is not continued after a restart of the app.
+            prefs.clearSavedGame()
             startEffect(SphereEffect.WIN, -1)
+            gameResult = resultOf(won = false)
         } else if (move.turnEnded) {
             handoffTo = m.currentPlayer
             gestureEpoch++
@@ -1078,18 +1278,20 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         matchZooms[from] = zoom
         val target = matchOrientations[to]
         val targetZoom = matchZooms[to]
-        focusJob = scope.launch {
-            val start = SystemClock.uptimeMillis()
+        // Paced by the display's frame clock, one step per frame.
+        focusJob = scope.launch(AndroidUiDispatcher.Main) {
+            val start = withFrameNanos { it }
+            var frame = start
             var done = 0f
             while (true) {
-                val t = ((SystemClock.uptimeMillis() - start).toFloat() / VIEW_TURN_MILLIS).coerceIn(0f, 1f)
+                val t = ((frame - start) / NANOS_PER_MILLI / VIEW_TURN_MILLIS).coerceIn(0f, 1f)
                 val eased = 1f - (1f - t) * (1f - t) * (1f - t)
                 // Share of the rest of the way this frame covers; the last frame lands on the view exactly.
                 val share = if (eased >= 1f) 1f else (eased - done) / (1f - done)
                 done = eased
                 stepView(target, targetZoom, share)
                 if (t >= 1f) break
-                delay(FRAME_MILLIS)
+                frame = withFrameNanos { it }
             }
         }
     }
@@ -1120,6 +1322,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun toggleFlagOn(b: MinesweeperBoard, cell: Int): Feedback {
         if (!b.toggleFlag(cell)) return Feedback.NONE
+        logMove(SnapshotAction.FLAG, cell)
         onPlayerMove()
         boardVersion++
         return Feedback.FLAG
@@ -1130,7 +1333,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         if (b.isLockOpen(cell) && b.adjacentMines(cell) == 0) return Feedback.NONE
         val cells = b.autoFlagCells(cell)
         if (cells == null || cells.isEmpty()) return Feedback.REJECT
-        for (target in cells) b.toggleFlag(target)
+        for (target in cells) {
+            if (b.toggleFlag(target)) logMove(SnapshotAction.FLAG, target)
+        }
         onPlayerMove()
         boardVersion++
         return Feedback.FLAG
@@ -1145,7 +1350,21 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun chordOn(b: MinesweeperBoard, cell: Int): Feedback {
         if (!b.canChord(cell)) return Feedback.NONE
-        return afterMove(b.chord(cell), Feedback.CHORD)
+        val result = b.chord(cell)
+        if (result != MoveResult.NOTHING) logMove(SnapshotAction.CHORD, cell)
+        return afterMove(result, Feedback.CHORD)
+    }
+
+    /** Reveals [cell] on [b] and adds the reveal to [moveLog] when it changed the board. */
+    private fun revealOn(b: MinesweeperBoard, cell: Int): MoveResult {
+        val result = b.reveal(cell)
+        if (result != MoveResult.NOTHING) logMove(SnapshotAction.REVEAL, cell)
+        return result
+    }
+
+    /** Adds a move that changed the board of the current game to [moveLog]. */
+    private fun logMove(action: SnapshotAction, cell: Int) {
+        moveLog.add(SnapshotMove(action, cell))
     }
 
     private fun afterMove(result: MoveResult, success: Feedback): Feedback {
@@ -1181,14 +1400,18 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     // ---------------------------------------------------------------- lifecycle of a game
 
     /**
-     * Board features and a board already opened at [start], ready to be shown. [freeGame] is the spec
-     * of a free game, null for a campaign level and a match.
+     * Board features and a board already opened at [start], ready to be shown. [spec] is the spec of a
+     * free game or a match, null for a campaign level. A game rebuilt from a stored one ([rebuildGame])
+     * carries that stored game in [restored], its board already brought to the stored state and, for a
+     * match, the [match] that replayed its moves.
      */
     private class PreparedGame(
         val layout: BoardLayout,
         val board: MinesweeperBoard,
         val start: Int,
-        val freeGame: FreeGameSpec?,
+        val spec: FreeGameSpec?,
+        val match: MatchEngine? = null,
+        val restored: GameSnapshot? = null,
     )
 
     /**
@@ -1197,17 +1420,26 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
      * the whole board can be solved from the start cell by logic alone, and the start cell is revealed
      * right away. A free game draws a new board from a fresh seed every time ([FreeGame.draw]), with
      * the ocean, portals and locks of its [BoardSize] and, when [walls] is true, its walls and rooms.
-     * A match draws its board the same way, but keeps no spec, since matches are not recorded. A level
-     * is built from its own seed and ignores [walls].
+     * A match draws its board the same way at [FreeGame.MATCH_MINE_DENSITY]; its spec serves only to
+     * store the match in progress, since matches are not recorded. A level is built from its own seed
+     * and ignores [walls]. [cancelled] goes to [FreeGame.draw], which throws a [CancellationException]
+     * once it returns true.
      */
-    private fun prepareGame(g: SphereGeometry, forConfig: GameConfig, walls: Boolean): PreparedGame = when (forConfig) {
+    private fun prepareGame(
+        g: SphereGeometry,
+        forConfig: GameConfig,
+        walls: Boolean,
+        cancelled: () -> Boolean,
+    ): PreparedGame = when (forConfig) {
         is GameConfig.Free -> {
-            val game = FreeGame.draw(g, forConfig.size, walls)
+            val game = FreeGame.draw(g, forConfig.size, walls, cancelled = cancelled)
             PreparedGame(game.layout, game.board, game.start, game.spec)
         }
         is GameConfig.Match -> {
-            val game = FreeGame.draw(g, forConfig.size, walls, mineDensity = FreeGame.MATCH_MINE_DENSITY)
-            PreparedGame(game.layout, game.board, game.start, null)
+            val game = FreeGame.draw(
+                g, forConfig.size, walls, mineDensity = FreeGame.MATCH_MINE_DENSITY, cancelled = cancelled,
+            )
+            PreparedGame(game.layout, game.board, game.start, game.spec)
         }
         is GameConfig.Level -> {
             val level = Campaign.buildLevel(forConfig.spec, g)
@@ -1223,7 +1455,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
      * cell the player did not ask a hint for. Any effect left from the previous board stops. For a match
      * the board comes with a new [MatchEngine], with player 1 to move, at the default zoom; this start
      * view becomes the last view of both players, so each player's first turn starts from it and no
-     * view of an earlier match is kept.
+     * view of an earlier match is kept. A game rebuilt from a stored one continues where it was stored
+     * ([continueRestored]).
      */
     private fun newBoard(game: PreparedGame) {
         val g = geometry ?: return
@@ -1233,16 +1466,19 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         finalTimeMillis = 0L
         isNewBest = false
         lastRecord = null
+        gameResult = null
         playerMoved = false
         hintsLeft = config.hints
         layout = game.layout
         board = game.board
         val current = config
-        match = if (current is GameConfig.Match) MatchEngine(game.board, current.rules()) else null
+        match = game.match ?: if (current is GameConfig.Match) MatchEngine(game.board, current.rules()) else null
         matchPoints = null
         matchPointsShownId = 0
         handoffTo = -1
-        freeGameSpec = game.freeGame
+        freeGameSpec = if (current is GameConfig.Free) game.spec else null
+        boardSpec = game.spec
+        moveLog.clear()
         highlightCell = -1
         pausedAtRealtime = 0L
         boardFeatures = BoardFeatures.of(game.layout, game.board).toList()
@@ -1258,6 +1494,182 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         startEffect(SphereEffect.NONE, -1)
+        game.restored?.let { continueRestored(it) }
+    }
+
+    /**
+     * Brings the view model to the stored game [saved], whose board [newBoard] has just shown: its moves
+     * become the start of [moveLog], and the hints left, the first-move state, the views and, in a match,
+     * the handoff come back. A single-player game whose timer was running goes on with the stored time,
+     * as after a return from the background; while the app is still in the background the timer waits
+     * for [resumeFromBackground].
+     */
+    private fun continueRestored(saved: GameSnapshot) {
+        moveLog.addAll(saved.moves)
+        hintsLeft = saved.hintsLeft.coerceAtMost(config.hints)
+        playerMoved = saved.playerMoved
+        setView(orientation, saved.view)
+        zoom = saved.view.zoom.coerceIn(SphereCamera.MIN_ZOOM, SphereCamera.MAX_ZOOM)
+        val m = match
+        val savedMatch = saved.match
+        if (m != null && savedMatch != null) {
+            for (player in 0 until MatchEngine.PLAYERS) {
+                val playerView = savedMatch.playerViews[player]
+                setView(matchOrientations[player], playerView)
+                matchZooms[player] = playerView.zoom.coerceIn(SphereCamera.MIN_ZOOM, SphereCamera.MAX_ZOOM)
+            }
+            if (savedMatch.handoffPending) {
+                handoffTo = m.currentPlayer
+                gestureEpoch++
+                stepView(matchOrientations[m.currentPlayer], matchZooms[m.currentPlayer], 1f)
+            }
+        } else if (m == null && saved.playerMoved) {
+            val now = SystemClock.elapsedRealtime()
+            // 0 stands for a timer that has not started, so a start that would land on it moves 1 ms earlier.
+            val start = now - saved.elapsedMillis
+            timerStartRealtime = if (start == 0L) -1L else start
+            elapsedSeconds = saved.elapsedMillis / 1000L
+            if (inBackground) {
+                pausedAtRealtime = now
+                pausedInBackground = true
+            } else {
+                launchTicker()
+            }
+        }
+        notifyOrientationChanged()
+    }
+
+    /** Sets [target] to the orientation of [view], normalised. */
+    private fun setView(target: Quaternion, view: SnapshotView) {
+        target.set(view.w, view.x, view.y, view.z).normalize()
+    }
+
+    private fun viewOf(q: Quaternion, viewZoom: Float): SnapshotView = SnapshotView(q.w, q.x, q.y, q.z, viewZoom)
+
+    /**
+     * The current game as a [GameSnapshot], or null when there is nothing to keep: another screen, a
+     * board still loading or missing, a finished game or match, or a board this version cannot rebuild
+     * from what it would store (an unknown level, a free-game spec the snapshot does not reproduce).
+     */
+    private fun currentSnapshot(): GameSnapshot? {
+        if (screen != Screen.GAME || loading) return null
+        val b = board ?: return null
+        val m = match
+        if (m != null) {
+            if (m.isOver) return null
+        } else if (b.status != GameStatus.PLAYING) {
+            return null
+        }
+        val current = config
+        val spec = boardSpec
+        val mode: GameMode = when (current) {
+            is GameConfig.Level -> {
+                if (Campaign.byId(current.spec.id) == null) return null
+                GameMode.Level(current.spec.id)
+            }
+            is GameConfig.Free, is GameConfig.Match -> {
+                if (spec == null) return null
+                GameSnapshot.modeOf(spec)
+            }
+        }
+        val savedMatch = if (current is GameConfig.Match && m != null) {
+            SnapshotMatch(
+                mode = current.mode,
+                movesPerTurn = current.movesPerTurn,
+                handoffPending = handoffTo >= 0,
+                playerViews = (0 until MatchEngine.PLAYERS).map { viewOf(matchOrientations[it], matchZooms[it]) },
+            )
+        } else {
+            null
+        }
+        val elapsed = if (timerStartRealtime == 0L) {
+            0L
+        } else {
+            val end = if (pausedAtRealtime != 0L) pausedAtRealtime else SystemClock.elapsedRealtime()
+            (end - timerStartRealtime).coerceAtLeast(0L)
+        }
+        val snapshot = GameSnapshot(
+            mode = mode,
+            match = savedMatch,
+            fingerprint = GameSnapshot.fingerprint(b),
+            moves = moveLog.toList(),
+            hintsLeft = hintsLeft.coerceAtLeast(0),
+            playerMoved = playerMoved,
+            elapsedMillis = elapsed,
+            view = viewOf(orientation, zoom),
+        )
+        // A spec the snapshot would not rebuild exactly is not stored, since the rebuilt board would differ.
+        if (current !is GameConfig.Level && snapshot.freeGameSpec() != spec) return null
+        return snapshot
+    }
+
+    /**
+     * Stores the current game ([currentSnapshot]) so it survives the end of the app's process, or removes
+     * the stored one when there is nothing to keep. While a board loads nothing changes, except that a
+     * stored game still being restored ([restoringText]) is written back. Main thread.
+     */
+    private fun saveGameInProgress() {
+        if (loading) {
+            restoringText?.let { prefs.savedGame = it }
+            return
+        }
+        // A snapshot that cannot be made (its constructors reject malformed parts) is not kept; losing the
+        // stored game is better than ending the app as it goes to the background.
+        val text = try {
+            currentSnapshot()?.serialize()
+        } catch (e: RuntimeException) {
+            Log.w(LOG_TAG, "game snapshot failed", e)
+            null
+        }
+        if (text == null) {
+            prefs.clearSavedGame()
+        } else {
+            prefs.savedGame = text
+        }
+    }
+
+    /**
+     * Opens the game [saveGameInProgress] stored when the app last stopped, if there is one: the game
+     * screen shows at once, with its loading text, and [loadGame] rebuilds the board off the main thread.
+     * A stored game that cannot be read is removed and the menu stays. The stored copy is removed when
+     * the load starts (see [restoringText]); the next stop of the app stores the game again.
+     */
+    private fun restoreSavedGame() {
+        val text = prefs.savedGame ?: return
+        try {
+            val saved = GameSnapshot.parse(text)
+            val restoredConfig = saved?.let { configOf(it) }
+            if (saved == null || restoredConfig == null) {
+                prefs.clearSavedGame()
+                return
+            }
+            config = restoredConfig
+            screen = Screen.GAME
+            zoom = 1f
+            lastRecord = null
+            prefs.clearSavedGame()
+            loadGame(keepBoard = false, restore = saved)
+            restoringText = text
+        } catch (e: RuntimeException) {
+            Log.w(LOG_TAG, "stored game could not be opened", e)
+            loadJob?.cancel()
+            restoringText = null
+            prefs.clearSavedGame()
+            screen = Screen.MENU
+        }
+    }
+
+    /** Config of the stored game [saved]; null for a level this version does not know. */
+    private fun configOf(saved: GameSnapshot): GameConfig? {
+        val savedMatch = saved.match
+        return when (val mode = saved.mode) {
+            is GameMode.Level -> Campaign.byId(mode.levelId)?.let { GameConfig.Level(it) }
+            is GameMode.Free -> if (savedMatch != null) {
+                GameConfig.Match(mode.size, savedMatch.movesPerTurn, savedMatch.mode)
+            } else {
+                GameConfig.Free(mode.size)
+            }
+        }
     }
 
     private fun startTimer() {
@@ -1297,16 +1709,55 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         launchTicker()
     }
 
+    /**
+     * The app went to the background (its activity stopped, for example on a phone call): a running
+     * timer stops, so the time away does not count. A timer that does not run (before the first move,
+     * after the game, while feature cards hold it, or outside a game) stays as it is.
+     *
+     * A cell a hint waits to reveal is revealed now rather than after [HINT_REVEAL_DELAY_MILLIS], so the
+     * hint is a whole move. Then the game in progress is stored ([saveGameInProgress]), since Android may
+     * end the process while the app is in the background; the next start continues it.
+     *
+     * With [changingConfiguration] the activity stops only to be recreated (a rotation, for example):
+     * the view model and the hint's delayed reveal live on, so the hint is not revealed early.
+     */
+    fun pauseInBackground(changingConfiguration: Boolean = false) {
+        inBackground = true
+        if (pendingHintCell >= 0 && !changingConfiguration) revealPendingHint()
+        if (tickerJob != null) {
+            pauseTimer()
+            pausedInBackground = true
+        }
+        saveGameInProgress()
+    }
+
+    /**
+     * The app came back to the foreground: only a timer stopped by [pauseInBackground] goes on. One
+     * that a new board or the end of the game has reset meanwhile stays stopped.
+     */
+    fun resumeFromBackground() {
+        inBackground = false
+        if (!pausedInBackground) return
+        pausedInBackground = false
+        resumeTimer()
+    }
+
     /** Ends a single-player game: time, effect, best time, stars and statistics. Never runs for a match. */
     private fun finishGame(won: Boolean) {
         if (config is GameConfig.Match) return
         stopTimer()
+        // A finished game is not continued after a restart of the app.
+        prefs.clearSavedGame()
         highlightCell = -1
+        // A hint can end the game while the timer is paused in the background; the time stops at the pause.
+        val end = if (pausedAtRealtime != 0L) pausedAtRealtime else SystemClock.elapsedRealtime()
+        pausedAtRealtime = 0L
+        pausedInBackground = false
         // At least 1 ms so that a stored best time is always a valid positive value.
         val elapsed = if (timerStartRealtime == 0L) {
             1L
         } else {
-            (SystemClock.elapsedRealtime() - timerStartRealtime).coerceAtLeast(1L)
+            (end - timerStartRealtime).coerceAtLeast(1L)
         }
         finalTimeMillis = elapsed
         elapsedSeconds = elapsed / 1000L
@@ -1325,6 +1776,35 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             is GameConfig.Match -> Unit
         }
         recordStats(won, elapsed)
+        gameResult = resultOf(won)
+    }
+
+    /**
+     * Result card data of the game that has just ended, won or not ([won] has no meaning for a match):
+     * its time and best time, the stars of a level ([lastRecord]) and whether the next level is open,
+     * or the scores of a match.
+     */
+    private fun resultOf(won: Boolean): GameResult = when (val current = config) {
+        is GameConfig.Free -> GameResult.Free(
+            won = won,
+            timeMillis = finalTimeMillis,
+            newBest = isNewBest,
+            bestMillis = bestTimes[current.size],
+        )
+        is GameConfig.Level -> GameResult.Level(
+            level = current.spec,
+            won = won,
+            record = lastRecord,
+            timeMillis = finalTimeMillis,
+            hasNext = nextLevel != null,
+        )
+        is GameConfig.Match -> GameResult.Match(
+            mode = current.mode,
+            leader = matchLeader,
+            firstScore = matchScore(0),
+            secondScore = matchScore(1),
+            unownedMines = matchUnownedMines,
+        )
     }
 
     /**
@@ -1339,7 +1819,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val mode = when (val current = config) {
             is GameConfig.Free -> {
                 val spec = freeGameSpec?.takeIf { it.size == current.size } ?: return
-                GameMode.Free(spec.size, spec.seed, spec.rooms, spec.walls)
+                GameSnapshot.modeOf(spec)
             }
             is GameConfig.Level -> {
                 if (Campaign.byId(current.spec.id) == null) return
@@ -1383,6 +1863,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         effectStartNanos = System.nanoTime()
     }
 
+    // Placed after every property, so all state exists before a stored game is opened.
+    init {
+        restoreSavedGame()
+    }
+
     override fun onCleared() {
         scope.cancel()
         super.onCleared()
@@ -1400,7 +1885,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
          * handoff panel ignores taps (HANDOFF_ARM_MILLIS in GameScreen.kt), so the turn ends first.
          */
         const val VIEW_TURN_MILLIS = 400f
-        const val FRAME_MILLIS = 16L
+        const val NANOS_PER_MILLI = 1_000_000f
+
+        /** Free games and matches that fail to generate get this many fresh seeds; see [buildGame]. */
+        const val LOAD_ATTEMPTS = 3
+
+        const val LOG_TAG = "GameViewModel"
 
         /** How long a board kept in view may wait for the next one before the loading text replaces it. */
         const val LOADING_TEXT_DELAY_MILLIS = 300L

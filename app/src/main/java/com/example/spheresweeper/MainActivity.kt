@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.spheresweeper.data.GamePreferences
 import com.example.spheresweeper.ui.CampaignScreen
@@ -42,6 +44,21 @@ class MainActivity : ComponentActivity() {
                 applySystemBars(theme)
                 onDispose { }
             }
+            // The game timer stands while the app is in the background. A stop for a configuration
+            // change (a rotation) recreates the activity at once, and the view model knows it.
+            DisposableEffect(vm) {
+                val observer = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_STOP -> vm.pauseInBackground(
+                            changingConfiguration = this@MainActivity.isChangingConfigurations,
+                        )
+                        Lifecycle.Event.ON_START -> vm.resumeFromBackground()
+                        else -> Unit
+                    }
+                }
+                lifecycle.addObserver(observer)
+                onDispose { lifecycle.removeObserver(observer) }
+            }
             SphereSweeperTheme(theme) {
                 Box(
                     Modifier
@@ -58,7 +75,7 @@ class MainActivity : ComponentActivity() {
                             Screen.CAMPAIGN -> CampaignScreen(vm)
                             Screen.GAME -> GameScreen(vm)
                             Screen.HOW_TO -> HowToPlayScreen(vm)
-                            Screen.STATS -> StatsScreen(stats = vm.stats, onBack = { vm.backToMenu() })
+                            Screen.STATS -> StatsScreen(stats = vm.stats, bestTimes = vm.bestTimes, onBack = { vm.backToMenu() })
                         }
                     }
                 }

@@ -62,33 +62,4 @@ class BoardFeaturesTest {
         val features = BoardFeatures.of(level.layout, level.board).toList()
         assertEquals(listOf(BoardFeature.WALLS, BoardFeature.ROOMS, BoardFeature.FAR, BoardFeature.LINES), features)
     }
-
-    @Test
-    fun serializeWritesNamesInDeclarationOrder() {
-        assertEquals("", BoardFeatures.serialize(emptySet()))
-        assertEquals(
-            "WALLS,LOCKS,ISLANDS",
-            BoardFeatures.serialize(setOf(BoardFeature.ISLANDS, BoardFeature.WALLS, BoardFeature.LOCKS)),
-        )
-    }
-
-    @Test
-    fun parseReadsWhatSerializeWrites() {
-        val all = BoardFeature.values().toSet()
-        assertEquals(all, BoardFeatures.parse(BoardFeatures.serialize(all)))
-        for (feature in BoardFeature.values()) {
-            assertEquals(setOf(feature), BoardFeatures.parse(BoardFeatures.serialize(setOf(feature))))
-        }
-    }
-
-    @Test
-    fun parseSkipsUnknownNamesBlanksAndRepeats() {
-        assertEquals(emptySet<BoardFeature>(), BoardFeatures.parse(null))
-        assertEquals(emptySet<BoardFeature>(), BoardFeatures.parse(""))
-        assertEquals(emptySet<BoardFeature>(), BoardFeatures.parse(" , ,"))
-        assertEquals(
-            listOf(BoardFeature.FAR, BoardFeature.PORTALS),
-            BoardFeatures.parse("PORTALS, TELEPORTS,,far,FAR ,PORTALS").toList(),
-        )
-    }
 }

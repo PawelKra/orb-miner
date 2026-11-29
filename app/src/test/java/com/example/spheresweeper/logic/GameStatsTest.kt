@@ -357,4 +357,71 @@ class GameStatsTest {
         // Without stored totals they are counted from every parsed game, not only the kept ones.
         assertEquals(GameStats.MAX_HISTORY + 10, parsed.totals(Branch.TRUNK).played)
     }
+
+    /**
+     * Per size the merged record is the shorter of the statistics' best time and the menu's best time,
+     * either one alone when the other has none; non-positive times are no record.
+     */
+    @Test
+    fun bestTimesMergeTakesTheShorterRecordOfEitherSource() {
+        val stats = GameStats.EMPTY
+            .add(free(BoardSize.SMALL, won = true, time = 60_000L))
+            .add(free(BoardSize.MEDIUM, won = true, time = 30_000L))
+            .add(free(BoardSize.LARGE, won = true, time = 90_000L))
+            .add(free(BoardSize.HUGE, won = false, time = 5_000L))
+            .add(level(trunkFirst, won = true, time = 100L))
+        val menu = mapOf(
+            BoardSize.SMALL to 40_000L,
+            BoardSize.MEDIUM to 50_000L,
+            BoardSize.HUGE to 70_000L,
+            BoardSize.TINY to 0L,
+            BoardSize.GIANT to -5L,
+        )
+        assertEquals(
+            mapOf(
+                BoardSize.SMALL to 40_000L,
+                BoardSize.MEDIUM to 30_000L,
+                BoardSize.LARGE to 90_000L,
+                BoardSize.HUGE to 70_000L,
+            ),
+            stats.bestTimesMergedWith(menu),
+        )
+        assertEquals(emptyMap<BoardSize, Long>(), GameStats.EMPTY.bestTimesMergedWith(emptyMap()))
+    }
+
+    /**
+     * The sync of both sources: statistics lowered to the merged records and the merged records as the
+     * menu's best times. Both then show the same time for every size with a win in the statistics, no
+     * record gets longer, and a second sync changes nothing.
+     */
+    @Test
+    fun syncingBestTimesKeepsEveryRecordAndIsIdempotent() {
+        val stats = GameStats.EMPTY
+            .add(free(BoardSize.SMALL, won = true, time = 60_000L))
+            .add(free(BoardSize.MEDIUM, won = true, time = 30_000L))
+            .add(free(BoardSize.HUGE, won = false, time = 5_000L))
+        val menu = mapOf(BoardSize.SMALL to 40_000L, BoardSize.MEDIUM to 50_000L, BoardSize.HUGE to 70_000L)
+        val merged = stats.bestTimesMergedWith(menu)
+        val synced = stats.withBestTimesAtMost(merged)
+
+        assertEquals(40_000L, synced.totals(BoardSize.SMALL).bestTimeMillis)
+        assertEquals(30_000L, synced.totals(BoardSize.MEDIUM).bestTimeMillis)
+        assertNull("a size without a win keeps no best time", synced.totals(BoardSize.HUGE).bestTimeMillis)
+        assertEquals(70_000L, merged[BoardSize.HUGE])
+        for (size in BoardSize.values()) {
+            synced.totals(size).bestTimeMillis?.let { assertEquals(merged[size], it) }
+            menu[size]?.let { assertTrue("$size record got longer", merged.getValue(size) <= it) }
+            stats.totals(size).bestTimeMillis?.let { assertTrue("$size record got longer", merged.getValue(size) <= it) }
+        }
+        assertEquals(
+            "only the best time changes",
+            stats.totals(BoardSize.SMALL).copy(bestTimeMillis = 40_000L),
+            synced.totals(BoardSize.SMALL),
+        )
+        assertEquals(stats.history, synced.history)
+
+        assertEquals(merged, synced.bestTimesMergedWith(merged))
+        assertSame(synced, synced.withBestTimesAtMost(merged))
+        assertEquals(synced, GameStats.parse(synced.serialize()))
+    }
 }
