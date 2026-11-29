@@ -1,5 +1,7 @@
 package com.example.spheresweeper.logic
 
+import kotlin.math.pow
+
 /**
  * Results of the zombie pursuit on one board size: the [level] the next game is played at, the highest
  * level the player has survived ([bestLevel], 0 before the first win) and the games [played] and [wins].
@@ -157,20 +159,30 @@ class ZombieProgress private constructor(private val records: Map<BoardSize, Zom
  * pace of the nearest size that has one (the smaller one first on a tie), and finally
  * [DEFAULT_SECONDS_PER_CELL]. It is kept within [MIN_SECONDS_PER_CELL]..[MAX_SECONDS_PER_CELL].
  *
- * The horde earns m(L) / P units per second, with m(L) = [BASE_MULTIPLIER] + [LEVEL_STEP] * (L - 1).
+ * The horde earns m(L) / P units per second, with m(L) = [BASE_MULTIPLIER] * L ^ [LEVEL_EXPONENT]: from
+ * 0.40 at level 1 to about 1.15 at level 10, in steps that shrink as the level grows. The steps are
+ * fitted so that the share of games won falls about evenly from level 1 to level 10 for a player who
+ * flags the mines the numbers prove, while one who never flags still wins about half the games at level 5.
  */
 object ZombiePace {
     /** Pace used when the player has won no free game yet; a tuning value. */
     const val DEFAULT_SECONDS_PER_CELL = 2.0
 
-    const val MIN_SECONDS_PER_CELL = 0.5
+    /**
+     * Fastest pace the horde follows. On the smallest boards a game takes a few seconds, so a single
+     * pause to think costs more than the whole lead, and a faster pace would make even level 1 a gamble.
+     */
+    const val MIN_SECONDS_PER_CELL = 0.3
     const val MAX_SECONDS_PER_CELL = 6.0
 
     /** Won free games of a size the median pace is taken over. */
     const val SAMPLE_GAMES = 10
 
+    /** m(1). */
     const val BASE_MULTIPLIER = 0.40
-    const val LEVEL_STEP = 0.08
+
+    /** Power of the level in m(L); below 1, so the later levels add less speed than the first ones. */
+    const val LEVEL_EXPONENT = 0.46
 
     /** Cells of [size] without a mine. */
     fun safeCells(size: BoardSize): Int = size.cellCount - size.mines
@@ -195,7 +207,7 @@ object ZombiePace {
     /** m(L) for [level] in [ZombieProgress.MIN_LEVEL]..[ZombieProgress.MAX_LEVEL]. */
     fun multiplier(level: Int): Double {
         val l = level.coerceIn(ZombieProgress.MIN_LEVEL, ZombieProgress.MAX_LEVEL)
-        return BASE_MULTIPLIER + LEVEL_STEP * (l - 1)
+        return BASE_MULTIPLIER * l.toDouble().pow(LEVEL_EXPONENT)
     }
 
     /** Units per second of the horde at [level] against a player of [secondsPerCell]. */

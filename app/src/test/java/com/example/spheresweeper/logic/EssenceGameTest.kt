@@ -102,7 +102,7 @@ class EssenceGameTest {
                     // A clock that never moves: only the target or the draw limit ends the search.
                     val game = EssenceGame.draw(geometry(size), size, walls, seeds, clock = { 0L }, hardness = hardness)
                     assertEquals("$label hardness", hardness, game.spec.hardness)
-                    assertEquals("$label generator", FreeGameSpec.GENERATOR_HARD, game.spec.generator)
+                    assertEquals("$label generator", FreeGameSpec.CURRENT_HARD_GENERATOR, game.spec.generator)
                     assertEquals("$label walls", walls, game.spec.walls)
                     assertEquals("$label status", GameStatus.PLAYING, game.board.status)
                     assertEquals("$label flags", 0, game.board.flagCount)
@@ -166,6 +166,81 @@ class EssenceGameTest {
         for (limit in 0..all + 1) {
             val board = FreeGame.build(game.spec, geometry(size)).board
             assertEquals("limit $limit", minOf(all, limit), EssenceGame.playerMoves(board, limit))
+        }
+    }
+
+    /**
+     * The count of [EssenceGame.playerMoves] with one number, two numbers and the mine counter only
+     * ([PublicDeduction]), without its deep rule: the same moves, in the same order, up to the point
+     * where these rules prove nothing. Changes [board].
+     */
+    private fun movesWithoutDeepRule(board: MinesweeperBoard): Int {
+        val autopilot = Autopilot(board, board.neighbors)
+        val deduction = PublicDeduction(board)
+        val known = BooleanArray(board.cellCount)
+        val proven = BooleanArray(board.cellCount)
+        var moves = 0
+        autopilot.settle()
+        while (board.status == GameStatus.PLAYING) {
+            for (cell in 0 until board.cellCount) known[cell] = proven[cell] || autopilot.isKnownMine(cell)
+            val state = deduction.solve(known)
+            var safe = -1
+            var mine = -1
+            for (cell in 0 until board.cellCount) {
+                if (board.isFlagged(cell) || known[cell]) continue
+                if (state[cell] == PublicDeduction.SAFE) {
+                    safe = cell
+                    break
+                }
+                if (mine < 0 && state[cell] == PublicDeduction.MINE) mine = cell
+            }
+            when {
+                safe >= 0 -> board.reveal(safe)
+                mine >= 0 -> {
+                    board.toggleFlag(mine)
+                    proven[mine] = true
+                }
+                else -> return moves
+            }
+            moves++
+            autopilot.settle()
+        }
+        return moves
+    }
+
+    @Test
+    fun playerMovesGoesOnWithTheDeepRuleWhereTwoNumbersStop() {
+        val size = BoardSize.SMALL
+        // A very hard board of the generator version 4 whose play one and two numbers cannot finish.
+        val spec = FreeGameSpec(
+            size, seed = 3L, rooms = 0, walls = false,
+            generator = FreeGameSpec.GENERATOR_HARD_V4, hardness = BoardSize.HARD_LEVELS,
+        )
+        val stuck = FreeGame.build(spec, geometry(size)).board
+        val withoutDeep = movesWithoutDeepRule(stuck)
+        assertEquals("without the deep rule", GameStatus.PLAYING, stuck.status)
+        assertTrue("$withoutDeep moves before the deep rule", withoutDeep > 0)
+        val board = FreeGame.build(spec, geometry(size)).board
+        val moves = EssenceGame.playerMoves(board)
+        assertEquals("with the deep rule", GameStatus.WON, board.status)
+        assertTrue("$moves moves, $withoutDeep without the deep rule", moves > withoutDeep)
+    }
+
+    @Test
+    fun onAPlainBoardPlayerMovesCountsOnlyOneAndTwoNumbers() {
+        for (size in listOf(BoardSize.SMALL, BoardSize.MEDIUM)) {
+            for (seed in 0 until 3) {
+                for (walls in listOf(true, false)) {
+                    val label = "$size seed=$seed walls=$walls"
+                    val game = FreeGame.draw(geometry(size), size, walls, seeds = Random(seed + 11L))
+                    val plain = FreeGame.build(game.spec, geometry(size)).board
+                    val withoutDeep = movesWithoutDeepRule(plain)
+                    assertEquals("$label without the deep rule", GameStatus.WON, plain.status)
+                    val board = FreeGame.build(game.spec, geometry(size)).board
+                    assertEquals(label, withoutDeep, EssenceGame.playerMoves(board))
+                    assertEquals("$label end", GameStatus.WON, board.status)
+                }
+            }
         }
     }
 

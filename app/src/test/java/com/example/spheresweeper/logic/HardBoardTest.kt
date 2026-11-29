@@ -378,7 +378,7 @@ class HardBoardTest {
             for (walls in listOf(true, false)) {
                 val label = "$size walls=$walls"
                 val hard = FreeGame.draw(geometry(size), size, walls, Random(size.ordinal * 5L + 1), hardness = 3)
-                assertEquals("$label version", FreeGameSpec.GENERATOR_HARD, hard.spec.generator)
+                assertEquals("$label version", FreeGameSpec.CURRENT_HARD_GENERATOR, hard.spec.generator)
                 assertEquals("$label hardness", 3, hard.spec.hardness)
                 val rebuilt = FreeGame.build(hard.spec, geometry(size))
                 assertArrayEquals("$label rebuilt mines", hard.mines, rebuilt.mines)

@@ -34,6 +34,8 @@ import kotlin.math.sqrt
  *   still for [LONG_PRESS_MILLIS] toggles its flag.
  * - Both modes: holding a revealed number still for [LONG_PRESS_MILLIS] flags the covered cells of
  *   its scope when they must all be mines ([GameViewModel.longPress]).
+ * - Both modes, with the autopilot of the "Esencja" mode on: a tap on a revealed cell that has no
+ *   other action moves the autopilot there ([RevealedTapRules]).
  * - Matches: when [GameViewModel.gestureEpoch] changes (a turn ends or the handoff is confirmed), a
  *   running fling stops and the rest of the current gesture, until every finger is up, neither turns,
  *   zooms nor taps; the next player's view stays as the turn set it.
@@ -439,5 +441,43 @@ internal object HeldTapRules {
             !sameSpot(heldCell, heldX, heldY, cell, x, y, slop) -> HeldTapAction.RELEASE
             heldCovered -> HeldTapAction.FLAG
             else -> HeldTapAction.DROP
+        }
+}
+
+/** What a tap on a revealed cell does: the single tap of double-tap mode or the tap of long-press mode. */
+internal enum class RevealedTapAction {
+    /** Switches the highlight of a far cell's scope on or off. */
+    HIGHLIGHT,
+
+    /** Chords the number: reveals the covered cells its flags leave (long-press mode only). */
+    CHORD,
+
+    /** Moves the autopilot of the "Esencja" mode to the cell and runs it from there. */
+    STEER,
+
+    /** No action of its own: the tap only clears the highlight, as a tap on another cell does. */
+    NONE,
+}
+
+/** Decisions of [GameViewModel] about a tap on a revealed cell. */
+internal object RevealedTapRules {
+
+    /**
+     * The action of a tap on a revealed cell. [tapActsAtOnce] is long-press mode, where a tap acts at
+     * once and chords; in double-tap mode a single tap never chords, a double tap does. [far] is a far
+     * cell that shows its number, [canChord] tells whether a chord would reveal something
+     * ([com.example.spheresweeper.logic.MinesweeperBoard.canChord]) and [steers] whether the autopilot
+     * of the "Esencja" mode is on in this game.
+     *
+     * Steering takes only taps that have no other action: a far cell keeps its highlight and, in
+     * long-press mode, a number that can chord keeps its chord, which moves the autopilot there anyway
+     * as every move of the player does.
+     */
+    fun onTap(tapActsAtOnce: Boolean, far: Boolean, canChord: Boolean, steers: Boolean): RevealedTapAction =
+        when {
+            tapActsAtOnce && canChord -> RevealedTapAction.CHORD
+            far -> RevealedTapAction.HIGHLIGHT
+            steers -> RevealedTapAction.STEER
+            else -> RevealedTapAction.NONE
         }
 }

@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="stats_title">Statystyki</string>
-    <string name="stats_card_subtitle">Wygrane, czasy i serie w wolnej grze i kampanii</string>
     <string name="stats_empty_title">Brak statystyk</string>
-    <string name="stats_empty">Skończ pierwszą grę, wygraną albo przegraną. Statystyki pojawią się tutaj. Przerwana gra się nie liczy.</string>
+    <string name="stats_empty">Skończ pierwszą grę, wygraną albo przegraną. Statystyki pojawią się tutaj. Gra przerwana po pierwszym ruchu liczy się jako przegrana.</string>
     <string name="stats_section_empty">Brak ukończonych gier</string>
     <string name="stats_games_wins">gry: %1$d · wygrane: %2$d</string>
     <string name="stats_win_rate">%1$d%%</string>
@@ -12,4 +11,12 @@
     <string name="stats_streak">Obecna seria</string>
     <string name="stats_best_streak">Najdłuższa seria</string>
     <string name="stats_no_value">–</string>
+    <string name="stats_with_walls">%1$s · ze ścianami</string>
+    <string name="stats_without_walls">%1$s · bez ścian</string>
+    <string name="stats_all_boards">%1$s · wszystkie plansze, z grami sprzed 0.8.1</string>
+    <string name="stats_record_rule">Rekord i średni czas liczą tylko wygrane bez podpowiedzi i bez utraty życia. Wiersz wszystkich plansz liczy też starsze gry po staremu.</string>
+    <string name="stats_record_wins">wygrane do rekordu: %1$d z %2$d</string>
+    <string name="game_leave_title">Przerwać grę?</string>
+    <string name="game_counts_as_lost">Gra jest w toku, więc policzy się jako przegrana.</string>
+    <string name="game_keep_playing">Graj dalej</string>
 </resources>

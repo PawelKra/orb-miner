@@ -8,8 +8,8 @@ import org.junit.Test
 /** Frozen puzzles count under their own statistics key and never mix with free games of the same size. */
 class FrozenStatsTest {
 
-    private fun frozen(size: BoardSize, won: Boolean, time: Long, at: Long = 1_000L) =
-        GameRecord(at, GameMode.Frozen(size, seed = -42L, walls = true), won, time, livesLost = 1, hintsUsed = 0)
+    private fun frozen(size: BoardSize, won: Boolean, time: Long, at: Long = 1_000L, livesLost: Int = 0) =
+        GameRecord(at, GameMode.Frozen(size, seed = -42L, walls = true), won, time, livesLost = livesLost, hintsUsed = 0)
 
     private fun free(size: BoardSize, won: Boolean, time: Long, at: Long = 2_000L) =
         GameRecord(at, GameMode.Free(size, seed = 7L, rooms = 0, walls = false), won, time, livesLost = 0, hintsUsed = 0)
@@ -27,6 +27,15 @@ class FrozenStatsTest {
         assertEquals(1, stats.totals(BoardSize.SMALL).played)
         assertEquals(9_000L, stats.totals(BoardSize.SMALL).bestTimeMillis)
         assertEquals(0, stats.frozenTotals(BoardSize.LARGE).played)
+    }
+
+    @Test
+    fun frozenWinWithALostLifeCountsAsWonButSetsNoBestTime() {
+        val stats = GameStats.EMPTY.add(frozen(BoardSize.SMALL, won = true, time = 3_000L, livesLost = 1))
+        val totals = stats.frozenTotals(BoardSize.SMALL)
+        assertEquals(1, totals.played)
+        assertEquals(1, totals.wins)
+        assertNull(totals.bestTimeMillis)
     }
 
     @Test

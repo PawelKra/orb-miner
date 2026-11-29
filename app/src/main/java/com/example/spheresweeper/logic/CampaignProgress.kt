@@ -31,7 +31,12 @@ class RecordResult(
  *   islands are joined by portals;
  * - a completed level stays open even if the rules above would close it.
  *
- * [serialize] and [parse] turn progress into one String and back, for simple key-value storage.
+ * Stars of a win ([starsFor]): one for the win, one more without a lost life and without a hint, and
+ * one more within the level's time ([LevelSpec.timeLimitSeconds]).
+ *
+ * [serialize] and [parse] turn progress into one String and back, for simple key-value storage. The
+ * text starts with [FORMAT_TAG]; text without it was stored before the campaign got its current
+ * boards and star rules, and [parse] keeps only the completion of its levels (see there).
  */
 class CampaignProgress private constructor(private val best: Map<String, Int>) {
 
@@ -61,11 +66,21 @@ class CampaignProgress private constructor(private val best: Map<String, Int>) {
 
     /**
      * Records a finished game on [level]. [livesLost] is the number of mines that went off without
-     * ending the game ([MinesweeperBoard.detonatedCount]), [hintsUsed] the hints the player took.
+     * ending the game ([MinesweeperBoard.detonatedCount]), [hintsUsed] the hints the player took and
+     * [timeMillis] the time of the game, null when it has none (the time star is then not given).
      * The best result is kept: a worse replay leaves the stored stars as they are.
      */
-    fun record(level: LevelSpec, won: Boolean, livesLost: Int, hintsUsed: Int): RecordResult {
-        val earned = starsFor(won, livesLost, hintsUsed)
+    fun record(level: LevelSpec, won: Boolean, livesLost: Int, hintsUsed: Int, timeMillis: Long? = null): RecordResult {
+        val earned = starsFor(won, livesLost, hintsUsed, timeMillis, level.timeLimitSeconds)
+        return withStars(level, earned)
+    }
+
+    /**
+     * Keeps [count] stars for [level] when they are more than its best so far, as [record] does with
+     * the stars of a game; for merging progress from elsewhere, such as a backup.
+     */
+    fun withStars(level: LevelSpec, count: Int): RecordResult {
+        val earned = count.coerceIn(0, MAX_STARS)
         val previous = stars(level)
         if (earned <= previous) return RecordResult(this, earned, previous)
         val updated = HashMap(best)
@@ -73,9 +88,15 @@ class CampaignProgress private constructor(private val best: Map<String, Int>) {
         return RecordResult(CampaignProgress(updated), earned, previous)
     }
 
-    /** "id:stars" entries in campaign order, joined by commas; levels without stars are left out. */
-    fun serialize(): String =
-        Campaign.all.filter { isCompleted(it) }.joinToString(ENTRY_SEPARATOR) { "${it.id}$VALUE_SEPARATOR${stars(it)}" }
+    /**
+     * [FORMAT_TAG], then "id:stars" entries in campaign order, joined by commas; levels without stars
+     * are left out. Empty progress gives an empty text.
+     */
+    fun serialize(): String {
+        if (best.isEmpty()) return ""
+        return FORMAT_TAG + Campaign.all.filter { isCompleted(it) }
+            .joinToString(ENTRY_SEPARATOR) { "${it.id}$VALUE_SEPARATOR${stars(it)}" }
+    }
 
     override fun equals(other: Any?): Boolean = other is CampaignProgress && other.best == best
 
@@ -88,6 +109,15 @@ class CampaignProgress private constructor(private val best: Map<String, Int>) {
 
         private const val ENTRY_SEPARATOR = ","
         private const val VALUE_SEPARATOR = ":"
+
+        /**
+         * Start of the text of [serialize] since the campaign got its current boards and star rules.
+         * Older text has no tag.
+         */
+        const val FORMAT_TAG = "v2;"
+
+        /** Stars a level keeps from text without [FORMAT_TAG]: its completion only. */
+        const val LEGACY_STARS = 1
 
         /** Branches whose progress opens [Branch.MIXED]. */
         val MIXED_FEEDERS: List<Branch> = listOf(Branch.WALLS, Branch.FAR, Branch.LINES)
@@ -104,14 +134,15 @@ class CampaignProgress private constructor(private val best: Map<String, Int>) {
         fun islandsUnlockCount(): Int = (Campaign.levels(ISLANDS_FEEDER).size + 1) / 2
 
         /**
-         * Stars for one game: none for a loss; for a win one star, one more without losing a life
-         * and one more without using a hint.
+         * Stars for one game: none for a loss; for a win one star, one more without losing a life and
+         * without using a hint, and one more when [timeMillis] is at most [limitSeconds]. A game
+         * without a time ([timeMillis] null) never gets the time star.
          */
-        fun starsFor(won: Boolean, livesLost: Int, hintsUsed: Int): Int {
+        fun starsFor(won: Boolean, livesLost: Int, hintsUsed: Int, timeMillis: Long?, limitSeconds: Int): Int {
             if (!won) return 0
             var stars = 1
-            if (livesLost <= 0) stars++
-            if (hintsUsed <= 0) stars++
+            if (livesLost <= 0 && hintsUsed <= 0) stars++
+            if (timeMillis != null && timeMillis <= limitSeconds * 1000L) stars++
             return stars
         }
 
@@ -119,17 +150,24 @@ class CampaignProgress private constructor(private val best: Map<String, Int>) {
          * Reads the output of [serialize]. Entries with an unknown level id, a value that is not a
          * number in 1..[MAX_STARS], or a broken shape are skipped; a repeated id keeps its best value.
          * Null or empty text gives [EMPTY].
+         *
+         * Text without [FORMAT_TAG] holds stars earned on earlier boards of the levels under earlier
+         * star rules. Its levels stay completed, so everything they opened stays open, but with
+         * [LEGACY_STARS] each: their stars are earned again on the current boards.
          */
         fun parse(text: String?): CampaignProgress {
             if (text.isNullOrBlank()) return EMPTY
+            val current = text.startsWith(FORMAT_TAG)
+            val body = if (current) text.substring(FORMAT_TAG.length) else text
             val best = HashMap<String, Int>()
-            for (entry in text.split(ENTRY_SEPARATOR)) {
+            for (entry in body.split(ENTRY_SEPARATOR)) {
                 val parts = entry.split(VALUE_SEPARATOR)
                 if (parts.size != 2) continue
                 val id = parts[0].trim()
                 val stars = parts[1].trim().toIntOrNull() ?: continue
                 if (stars !in 1..MAX_STARS || Campaign.byId(id) == null) continue
-                best[id] = maxOf(best[id] ?: 0, stars)
+                val kept = if (current) stars else minOf(stars, LEGACY_STARS)
+                best[id] = maxOf(best[id] ?: 0, kept)
             }
             return CampaignProgress(best)
         }

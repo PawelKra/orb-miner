@@ -188,13 +188,9 @@ data class SaveBackup(
             for (level in Campaign.all) {
                 val stars = other.stars(level)
                 if (stars <= progress.stars(level)) continue
-                // A win without a lost life adds the second star, without a hint the third.
-                progress = progress.record(
-                    level,
-                    won = true,
-                    livesLost = if (stars >= 2) 0 else 1,
-                    hintsUsed = if (stars >= 3) 0 else 1,
-                ).progress
+                // The stars are kept as they are: the time star of a level with a time limit has no
+                // game result that would give it back here.
+                progress = progress.withStars(level, stars).progress
             }
             return progress.serialize()
         }

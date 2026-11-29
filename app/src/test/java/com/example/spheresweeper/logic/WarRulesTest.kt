@@ -284,6 +284,32 @@ class WarRulesTest {
     }
 
     @Test
+    fun whenPlayerTwoStartsTheyAlsoStartEveryTieBreak() {
+        val engine = MatchEngine(pairBoard(8), WarRules, firstPlayer = 1)
+        assertEquals(1, engine.currentPlayer)
+        for (cell in intArrayOf(1, 3, 2, 4, 6)) if (cell % 2 == 1) engine.claim(cell) else engine.reveal(cell)
+        assertFalse("the round goes on after the first player's turn", engine.isOver)
+        assertEquals(0, engine.round)
+        assertEquals(0, engine.currentPlayer)
+        assertEquals(WarRules.MOVES_PER_TURN, engine.movesLeft)
+        for (cell in intArrayOf(5, 7, 8, 10, 12)) if (cell % 2 == 1) engine.claim(cell) else engine.reveal(cell)
+        assertEquals(9, engine.score(1))
+        assertEquals(9, engine.score(0))
+        assertFalse(engine.isOver)
+        assertTrue(engine.isTieBreak)
+        assertEquals(1, engine.round)
+        assertEquals(1, engine.currentPlayer)
+        val extra = engine.claim(9)
+        assertEquals(1, extra.mover)
+        assertTrue(extra.turnEnded)
+        assertFalse(extra.matchOver)
+        val answer = engine.reveal(14)
+        assertEquals(0, answer.mover)
+        assertTrue(answer.matchOver)
+        assertEquals(1, engine.leader)
+    }
+
+    @Test
     fun aTieBreakRepeatsWhileTheScoresStayEqual() {
         val engine = tiedWar(9)
         engine.claim(9) // 12 : 9

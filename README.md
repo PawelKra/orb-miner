@@ -184,7 +184,7 @@ Kod generatora leży w pliku `app/src/main/java/com/example/spheresweeper/logic/
 
 Pogoń to wolna gra, w której horda zombi zjada odkryte pola. Wybierzesz ją w menu, w sekcji „Pogoń”, razem z rozmiarem planszy.
 
-1. Horda rusza z pola startowego 15 s po Twoim pierwszym ruchu (stała `ZombieTrail.START_DELAY_MILLIS`).
+1. Horda rusza z pola startowego po Twoim pierwszym ruchu: po 2 s na planszy maleńkiej, 4 s na małej, 6 s na średniej, 10 s na dużej, 14 s na ogromnej i 15 s na większych (`ZombieTrail.startDelayFor`).
 2. Zjada odkryte pola jedno po drugim, wszerz od pola startowego. Ściany ją zatrzymują, przeskoki przenoszą.
 3. Zero zjada najszybciej, liczbę wolniej, a barykadę najwolniej. Barykadą jest liczba, przy której wszystkie miny oznaczają trafione miny lub flagi wynikające z widocznych liczb i licznika min. Błędna flaga ani trafna flaga postawiona na chybił trafił nie spowalnia hordy.
 4. Zakrytych pól nie zjada. Gdy nie ma już czego jeść, powoli przechodzi przez zakryte pola obok siebie.

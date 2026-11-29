@@ -90,17 +90,18 @@ import kotlin.math.sin
 
 @Composable
 fun GameScreen(vm: GameViewModel) {
-    // Leaving or restarting a match under way waits for the players to confirm; null while nothing is asked.
+    // Leaving or restarting a match under way, or a game that would count as lost, waits for a
+    // confirmation; null while nothing is asked.
     var pendingExit by remember(vm.gameId) { mutableStateOf<MatchExit?>(null) }
     val exitGame: () -> Unit = {
-        if (vm.matchInProgress) {
+        if (vm.matchInProgress || vm.leavingCountsAsLoss) {
             pendingExit = MatchExit.LEAVE
         } else {
             vm.exitGame()
         }
     }
     val restart: () -> Unit = {
-        if (vm.matchInProgress) {
+        if (vm.matchInProgress || vm.leavingCountsAsLoss) {
             pendingExit = MatchExit.RESTART
         } else {
             vm.restart()
@@ -182,7 +183,7 @@ fun GameScreen(vm: GameViewModel) {
             ) {
                 if (level != null) {
                     Text(
-                        text = levelLabel(level),
+                        text = levelLabel(level, withTime = true),
                         style = MaterialTheme.typography.titleSmall,
                         color = branchTextColor(level.branch, colors),
                         textAlign = TextAlign.Center,
@@ -224,8 +225,9 @@ fun GameScreen(vm: GameViewModel) {
             )
         }
 
-        // In a war the points of each move show for a moment below the HUD.
-        if (match?.mode == MatchMode.WAR && board != null) {
+        // In a war the points of each move show for a moment below the HUD, in a territory match those of
+        // an explosion.
+        if (match != null && board != null) {
             MatchPointsPop(
                 points = vm.matchPoints,
                 shownId = vm.matchPointsShownId,
@@ -317,14 +319,17 @@ fun GameScreen(vm: GameViewModel) {
 
         val handoffTo = vm.handoffTo
         if (handoffTo >= 0 && board != null) {
-            HandoffOverlay(player = handoffTo, onContinue = { vm.confirmHandoff() })
+            HandoffOverlay(player = handoffTo, starting = vm.matchStarting, onContinue = { vm.confirmHandoff() })
         }
 
+        // A single-player game left after the first move counts as lost; the question says so.
+        val dismiss = stringResource(if (match != null) R.string.match_keep_playing else R.string.game_keep_playing)
         when (pendingExit) {
             MatchExit.LEAVE -> ConfirmOverlay(
-                title = stringResource(R.string.match_leave_title),
-                text = stringResource(R.string.match_leave_text),
+                title = stringResource(if (match != null) R.string.match_leave_title else R.string.game_leave_title),
+                text = stringResource(if (match != null) R.string.match_leave_text else R.string.game_counts_as_lost),
                 confirm = stringResource(R.string.match_leave_confirm),
+                dismiss = dismiss,
                 onConfirm = {
                     pendingExit = null
                     vm.exitGame()
@@ -334,9 +339,14 @@ fun GameScreen(vm: GameViewModel) {
             MatchExit.RESTART -> ConfirmOverlay(
                 title = stringResource(R.string.match_restart_title),
                 text = stringResource(
-                    if (match?.mode == MatchMode.WAR) R.string.war_restart_text else R.string.match_restart_text,
+                    when {
+                        match == null -> R.string.game_counts_as_lost
+                        match?.mode == MatchMode.WAR -> R.string.war_restart_text
+                        else -> R.string.match_restart_text
+                    },
                 ),
                 confirm = stringResource(R.string.match_restart_confirm),
+                dismiss = dismiss,
                 onConfirm = {
                     pendingExit = null
                     vm.restart()
@@ -348,18 +358,23 @@ fun GameScreen(vm: GameViewModel) {
     }
 }
 
-/** What the players asked for while a match is under way: leave the game or restart it. */
+/**
+ * What the player asked for while a match is under way, or a game that would count as lost: leave the
+ * game or restart it.
+ */
 private enum class MatchExit { LEAVE, RESTART }
 
 /**
- * Question over the dimmed game, with a [confirm] button and a button that keeps playing ([onDismiss]).
- * The scrim takes every touch, so the ball neither turns nor takes moves while the question is open.
+ * Question over the dimmed game, with a [confirm] button and a [dismiss] button that keeps playing
+ * ([onDismiss]). The scrim takes every touch, so the ball neither turns nor takes moves while the
+ * question is open.
  */
 @Composable
 private fun ConfirmOverlay(
     title: String,
     text: String,
     confirm: String,
+    dismiss: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -406,7 +421,7 @@ private fun ConfirmOverlay(
             Spacer(Modifier.height(16.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 GlowTextButton(
-                    text = stringResource(R.string.match_keep_playing),
+                    text = dismiss,
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f),
                     primary = true,
@@ -447,13 +462,14 @@ private fun MatchTurnLine(vm: GameViewModel, modifier: Modifier = Modifier) {
 }
 
 /**
- * Panel between two turns of a match: "Pass the phone" and the next [player] in their colour. It covers
- * the whole screen with a translucent scrim, so the shared board stays visible, and takes every touch:
- * the ball neither turns nor takes moves until the next player taps the panel. Taps in the first
+ * Panel between two turns of a match: "Pass the phone" and the next [player] in their colour. Before the
+ * first move of a match ([starting]) its title says instead that [player] makes that move. It
+ * covers the whole screen with a translucent scrim, so the shared board stays visible, and takes every
+ * touch: the ball neither turns nor takes moves until the next player taps the panel. Taps in the first
  * [HANDOFF_ARM_MILLIS] are ignored, so a quick extra tap of the player who just moved does not close it.
  */
 @Composable
-private fun HandoffOverlay(player: Int, onContinue: () -> Unit) {
+private fun HandoffOverlay(player: Int, starting: Boolean, onContinue: () -> Unit) {
     val colors = themeColors
     val accent = colors.players[player]
     val shape = RoundedCornerShape(24.dp)
@@ -501,7 +517,7 @@ private fun HandoffOverlay(player: Int, onContinue: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                text = stringResource(R.string.match_handoff_title),
+                text = stringResource(if (starting) R.string.match_start_title else R.string.match_handoff_title),
                 style = MaterialTheme.typography.titleMedium,
                 color = colors.textSecondary,
             )
@@ -905,14 +921,19 @@ private fun hintText(vm: GameViewModel): String {
     return "$rules · ${stringResource(R.string.hint_far_scope)}"
 }
 
-/** "Walls · 7/20": branch name and the level's place in it. */
+/**
+ * "Walls · 7/20": branch name and the level's place in it; [withTime] adds the time for the third star,
+ * as in "Walls · 7/20 · ★ 07:35".
+ */
 @Composable
-private fun levelLabel(level: LevelSpec): String = stringResource(
-    R.string.campaign_level_label,
-    stringResource(branchNameRes(level.branch)),
-    level.number,
-    Campaign.levels(level.branch).size,
-)
+private fun levelLabel(level: LevelSpec, withTime: Boolean = false): String {
+    val name = stringResource(branchNameRes(level.branch))
+    val size = Campaign.levels(level.branch).size
+    if (!withTime) return stringResource(R.string.campaign_level_label, name, level.number, size)
+    return stringResource(
+        R.string.campaign_level_label_time, name, level.number, size, formatSeconds(level.timeLimitSeconds.toLong()),
+    )
+}
 
 /**
  * Margins the ball has to stay clear of: system bars, the HUD (top row in portrait, side columns in
@@ -1410,6 +1431,13 @@ private fun LevelResultCard(
             text = stringResource(R.string.result_time, formatDuration(timeMillis)),
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textSecondary,
+        )
+        // What each star asks for, with this level's time for the third one.
+        Text(
+            text = stringResource(R.string.result_star_rules, formatSeconds(level.timeLimitSeconds.toLong())),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.textMuted,
+            textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
         if (won && hasNext) {

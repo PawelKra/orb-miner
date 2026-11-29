@@ -23,7 +23,10 @@ enum class MatchMoveKind {
     /** A claim of a safe cell; the cell is revealed with its flood. */
     WRONG_CLAIM,
 
-    /** A revealed mine; the mine is marked as found and the match goes on. */
+    /**
+     * A revealed mine; the mine is marked as found and the match goes on. In a territory match it also
+     * ends the turn ([TerritoryRules]).
+     */
     EXPLOSION,
 }
 
@@ -49,14 +52,20 @@ class MatchMove(
     val mover: Int,
     /** Player whose score the move changed by [points], -1 when the move was ignored. */
     val gainer: Int,
-    /** Score change of [gainer]: cells taken in a territory match, points (maybe negative) in a war. */
+    /**
+     * Score change of [gainer]: cells taken in a territory match, with the penalty on top for an
+     * explosion ([TerritoryRules.EXPLOSION_PENALTY]); points (maybe negative) in a war.
+     */
     val points: Int,
     /**
      * Cells the move revealed or marked as found, ascending; empty when the move was ignored. In a
      * territory match they all go to [gainer].
      */
     val cells: IntArray,
-    /** True when the move used the last move of the turn and the other player moves next. */
+    /**
+     * True when the move ended the turn and the other player moves next: it used the last move of the
+     * turn, or it was a move that ends the turn at once ([MatchRules.endsTurn]).
+     */
     val turnEnded: Boolean,
     /** True when the move ended the match. */
     val matchOver: Boolean,
@@ -80,7 +89,8 @@ class MatchAward(val player: Int, val points: Int, val owner: Int)
 
 /**
  * How a match is scored, how long its turns are and when it ends; [MatchEngine] plays by one of them.
- * A round is one turn of player 0 followed by one turn of player 1; rounds are counted from 0.
+ * A round is one turn of the first player ([MatchEngine.firstPlayer]) followed by one turn of the other;
+ * rounds are counted from 0.
  */
 sealed class MatchRules {
     /** Moves in each turn of the first round. */
@@ -105,6 +115,9 @@ sealed class MatchRules {
         board: MinesweeperBoard,
     ): MatchAward
 
+    /** True when a move of [kind] ends the turn at once, whatever moves are left in it. */
+    open fun endsTurn(kind: MatchMoveKind): Boolean = false
+
     /** True when the match ends right after a move, whatever is left of the turn. */
     abstract fun endsAfterMove(engine: MatchEngine): Boolean
 
@@ -120,8 +133,8 @@ sealed class MatchRules {
  *    belong to no player.
  * 2. A turn is [movesPerTurn] moves, the same number for both players. A move is revealing a hidden cell
  *    ([MatchEngine.reveal]), claiming a hidden cell as a mine ([MatchEngine.claim]), a chord on a revealed
- *    number ([MatchEngine.chord]) or an auto claim on a revealed number ([MatchEngine.autoClaim]). Player
- *    0 moves first.
+ *    number ([MatchEngine.chord]) or an auto claim on a revealed number ([MatchEngine.autoClaim]). The
+ *    first player ([MatchEngine.firstPlayer]) moves first; a rematch lets the other player start.
  * 3. Revealing a safe cell gives the mover that cell and every cell the move revealed with it (the zero
  *    flood, and zeros that a lock opened by the move lets spread). These are found as the cells revealed
  *    after the move that were not revealed before it. A chord gives the mover every cell it revealed in
@@ -131,10 +144,13 @@ sealed class MatchRules {
  *    opponent. An auto claim claims only cells that must be mines, so it is always correct: the mover
  *    gets every one of them.
  * 5. Revealing a mine is an explosion. The match does not end: the mine goes to the opponent and is marked
- *    as found as well.
- * 6. A player's score is the number of cells they own; a mine counts 1 like any cell. The match ends as
- *    soon as the last safe cell is revealed, by a reveal or by a wrong claim. Mines nobody found by then
- *    stay unowned and count for nobody. The higher score wins, equal scores are a draw.
+ *    as found as well, the opponent scores [EXPLOSION_PENALTY] points on top of it, and the turn of the
+ *    mover ends at once, whatever moves were left in it. A wrong claim keeps the turn going: it already
+ *    gives the opponent at least as much as a correct claim would have given the mover.
+ * 6. A player's score is the number of cells they own plus the penalty points of rule 5; a mine counts 1
+ *    like any cell. The match ends as soon as the last safe cell is revealed, by a reveal or by a wrong
+ *    claim. Mines nobody found by then stay unowned and count for nobody. The higher score wins, equal
+ *    scores are a draw.
  * 7. Locks, portals, far cells, line cells and rooms work as in a single-player game.
  *
  * @throws IllegalArgumentException when [movesPerTurn] is outside
@@ -160,15 +176,30 @@ class TerritoryRules(override val movesPerTurn: Int = MatchEngine.DEFAULT_MOVES_
     ): MatchAward =
         when (kind) {
             MatchMoveKind.REVEAL, MatchMoveKind.MINE_FOUND -> MatchAward(mover, cells.size, mover)
-            MatchMoveKind.WRONG_CLAIM, MatchMoveKind.EXPLOSION ->
-                MatchAward(1 - mover, cells.size, 1 - mover)
+            MatchMoveKind.WRONG_CLAIM -> MatchAward(1 - mover, cells.size, 1 - mover)
+            MatchMoveKind.EXPLOSION -> MatchAward(1 - mover, cells.size + EXPLOSION_PENALTY, 1 - mover)
             MatchMoveKind.IGNORED -> throw IllegalArgumentException("an ignored move has no award")
         }
+
+    /** Rule 5: an explosion ends the turn. */
+    override fun endsTurn(kind: MatchMoveKind): Boolean = kind == MatchMoveKind.EXPLOSION
 
     /** Rule 6: the last safe cell is revealed, so the board is solved. */
     override fun endsAfterMove(engine: MatchEngine): Boolean = engine.board.status == GameStatus.WON
 
     override fun endsAfterRound(engine: MatchEngine): Boolean = false
+
+    companion object {
+        /**
+         * Points the opponent scores for an explosion on top of the mine (rule 5). Without them a blind
+         * reveal pays: its flood often takes many cells, while the mine it may hit gives the opponent
+         * only 1. Simulated matches on small, medium and large boards showed a player who guesses
+         * whenever a guess looks better than a certain move winning more often than one who never
+         * guesses, in either seat, up to a penalty of about 12; at 14 the guesser wins less often in
+         * every seat. The match rules texts (strings match_rules, how_to_match) quote this number.
+         */
+        const val EXPLOSION_PENALTY = 14
+    }
 }
 
 /**
@@ -178,8 +209,9 @@ class TerritoryRules(override val movesPerTurn: Int = MatchEngine.DEFAULT_MOVES_
  * 1. The board is a free-game board whose start area is already revealed and neutral.
  * 2. A move is revealing a hidden cell ([MatchEngine.reveal]), claiming a hidden cell as a mine
  *    ([MatchEngine.claim]), a chord on a revealed number ([MatchEngine.chord]) or an auto claim on a
- *    revealed number ([MatchEngine.autoClaim]). Player 0 makes all of their [MOVES_PER_TURN] moves, then
- *    player 1 makes all of theirs.
+ *    revealed number ([MatchEngine.autoClaim]). The first player ([MatchEngine.firstPlayer]) makes all
+ *    of their [MOVES_PER_TURN] moves, then the other player makes all of theirs. A rematch lets the
+ *    other player start.
  * 3. Revealing a safe cell gives the mover the number of the cell (its [MinesweeperBoard.adjacentMines],
  *    0 for a zero) plus 1 for every other cell the move revealed with it: the zero flood, and zeros that
  *    a lock opened by the move lets spread. A revealed zero that floods n other cells gives n points, a
@@ -194,7 +226,8 @@ class TerritoryRules(override val movesPerTurn: Int = MatchEngine.DEFAULT_MOVES_
  * 5. Revealing a mine is an explosion: [EXPLOSION_POINTS] points. The mine is marked as found, and the
  *    war goes on.
  * 6. After both players' moves the higher score wins. On equal scores each player makes one more move,
- *    player 0 then player 1, and this repeats until the scores differ after player 1's move.
+ *    the first player then the other, and this repeats until the scores differ after the second
+ *    player's move.
  * 7. The war ends at once when the last safe cell is revealed, by a reveal or by a wrong claim, as in a
  *    territory match; mines nobody found by then stay hidden and score for nobody. The higher score wins
  *    then, and equal scores are a draw.
@@ -253,7 +286,7 @@ object WarRules : MatchRules() {
     override fun endsAfterMove(engine: MatchEngine): Boolean =
         engine.hiddenCount == 0 || engine.board.status == GameStatus.WON
 
-    /** Rule 6: the scores differ after player 1's turn. */
+    /** Rule 6: the scores differ after the second player's turn. */
     override fun endsAfterRound(engine: MatchEngine): Boolean = engine.leader >= 0
 }
 
@@ -261,10 +294,10 @@ object WarRules : MatchRules() {
  * A two-player match on one board, played by [rules]: [TerritoryRules] or [WarRules], which describe the
  * modes. The engine checks moves, keeps the turns, the scores and the owner of every cell.
  *
- * A turn is [MatchRules.movesInRound] moves; player 0 starts every round and player 1 ends it. A hidden
- * cell is a present cell that is neither revealed nor a found mine. A reveal and a claim take a hidden
- * cell; a chord and an auto claim take a revealed number and act on the hidden cells around it, all in
- * one move.
+ * A turn is [MatchRules.movesInRound] moves, or fewer when a move ends it at once ([MatchRules.endsTurn]);
+ * [firstPlayer] starts every round and the other player ends it. A hidden cell is a present cell that is
+ * neither revealed nor a found mine. A reveal and a claim take a hidden cell; a chord and an auto claim
+ * take a revealed number and act on the hidden cells around it, all in one move.
  *
  * The engine never reveals a mine on [board]: a found mine, claimed or exploded, gets a flag there while
  * the board still takes flags, so numbers, chords and the renderer see it as a known mine and the board
@@ -273,9 +306,15 @@ object WarRules : MatchRules() {
  *
  * All moves of the match must go through the engine; [board] must not be changed directly meanwhile.
  *
- * @throws IllegalArgumentException when [board] is not a game in progress without flags and lost lives.
+ * @throws IllegalArgumentException when [board] is not a game in progress without flags and lost lives,
+ *   or [firstPlayer] is not a player.
  */
-class MatchEngine(val board: MinesweeperBoard, val rules: MatchRules = TerritoryRules()) {
+class MatchEngine(
+    val board: MinesweeperBoard,
+    val rules: MatchRules = TerritoryRules(),
+    /** Player who makes the first move of the match and of every round, 0 or 1. */
+    val firstPlayer: Int = 0,
+) {
 
     /** A territory match with [movesPerTurn] moves per turn. */
     constructor(board: MinesweeperBoard, movesPerTurn: Int) : this(board, TerritoryRules(movesPerTurn))
@@ -283,6 +322,7 @@ class MatchEngine(val board: MinesweeperBoard, val rules: MatchRules = Territory
     init {
         require(board.minesPlaced && board.status == GameStatus.PLAYING) { "the board must be opened and in play" }
         require(board.flagCount == 0 && board.detonatedCount == 0) { "the board must have no flags and no lost lives" }
+        require(firstPlayer in 0 until PLAYERS) { "first player $firstPlayer" }
     }
 
     /** Moves in each turn of the first round. */
@@ -306,7 +346,14 @@ class MatchEngine(val board: MinesweeperBoard, val rules: MatchRules = Territory
         private set
 
     /** Player whose turn it is, 0 or 1. Stays on the last mover once the match is over. */
-    var currentPlayer: Int = 0
+    var currentPlayer: Int = firstPlayer
+        private set
+
+    /** Player who starts a rematch of this match: the one who did not start it. */
+    val rematchFirstPlayer: Int get() = PLAYERS - 1 - firstPlayer
+
+    /** Moves applied so far; ignored moves do not count. */
+    var moveCount: Int = 0
         private set
 
     /** Rounds completed so far; the current turn belongs to round [round]. */
@@ -339,7 +386,10 @@ class MatchEngine(val board: MinesweeperBoard, val rules: MatchRules = Territory
     /** Owner of [cell]: a player index, or [NO_OWNER] for hidden cells, neutral cells and cells nobody scored. */
     fun owner(cell: Int): Int = owners[cell]
 
-    /** Score of [player]: cells owned in a territory match, points in a war (maybe negative). */
+    /**
+     * Score of [player]: cells owned plus explosion penalties won in a territory match, points in a war
+     * (maybe negative).
+     */
     fun score(player: Int): Int = scores[player]
 
     /** True for a mine that was claimed correctly or exploded. */
@@ -437,9 +487,13 @@ class MatchEngine(val board: MinesweeperBoard, val rules: MatchRules = Territory
         return cells
     }
 
-    /** Scores the move, counts it against the turn and passes the turn on after its last move. */
+    /**
+     * Scores the move, counts it against the turn and passes the turn on after its last move or a move
+     * that ends it at once.
+     */
     private fun finish(action: MatchAction, kind: MatchMoveKind, cell: Int, cells: IntArray): MatchMove {
         val mover = currentPlayer
+        moveCount++
         val award = rules.award(action, kind, mover, cell, cells, board)
         scores[award.player] += award.points
         if (award.owner != NO_OWNER) for (taken in cells) owners[taken] = award.owner
@@ -450,8 +504,9 @@ class MatchEngine(val board: MinesweeperBoard, val rules: MatchRules = Territory
             return result(turnEnded = false)
         }
         movesLeft--
-        if (movesLeft > 0) return result(turnEnded = false)
-        if (mover == PLAYERS - 1) {
+        if (movesLeft > 0 && !rules.endsTurn(kind)) return result(turnEnded = false)
+        // The turn of the second player ends the round.
+        if (mover != firstPlayer) {
             if (rules.endsAfterRound(this)) {
                 isOver = true
                 return result(turnEnded = false)

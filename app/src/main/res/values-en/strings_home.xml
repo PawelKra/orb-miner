@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Home screen: the card that starts the last game again, with its settings in one line below. -->
+    <string name="home_play_again">Play again</string>
+    <string name="home_free_play">Random game</string>
+    <string name="home_free_play_subtitle">A new board every game. Pick the size and difficulty.</string>
+    <!-- Zombie tile: the chosen board size and the level the next pursuit on it is played at. -->
+    <string name="home_zombie_subtitle">%1$s · level %2$d of %3$d</string>
+    <string name="home_match_title">Match</string>
+    <string name="home_match_subtitle">Two players on one phone</string>
+
+    <!-- Parts of the one-line description of the last game, e.g. "Large · Hard · walls". -->
+    <string name="summary_walls_on">walls</string>
+    <string name="summary_walls_off">no walls</string>
+    <string name="summary_zombie_level">level %1$d</string>
+    <plurals name="summary_moves">
+        <item quantity="one">%d move</item>
+        <item quantity="other">%d moves</item>
+    </plurals>
+
+    <!-- Walls switch on the pages of the frozen puzzle, the zombie pursuit and the match. -->
+    <string name="setting_walls_shared">Walls on the board</string>
+    <string name="setting_walls_shared_desc">The same choice applies to random games, Frozen sphere, Pursuit and matches. The campaign stays the same.</string>
+</resources>

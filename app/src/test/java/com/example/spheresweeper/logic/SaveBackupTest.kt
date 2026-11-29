@@ -11,9 +11,7 @@ class SaveBackupTest {
     private val trunk = Campaign.levels(Branch.TRUNK)
 
     private fun progress(vararg stars: Pair<LevelSpec, Int>): CampaignProgress =
-        stars.fold(CampaignProgress.EMPTY) { p, (level, count) ->
-            p.record(level, won = true, livesLost = if (count >= 2) 0 else 1, hintsUsed = if (count >= 3) 0 else 1).progress
-        }
+        stars.fold(CampaignProgress.EMPTY) { p, (level, count) -> p.withStars(level, count).progress }
 
     private fun stats(freeGames: Int, levelGames: Int = 0): GameStats {
         var s = GameStats.EMPTY

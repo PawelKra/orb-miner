@@ -8,7 +8,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
 
-/** Territory match rules of [MatchEngine]: ownership, claims, explosions, turns and the end of a match. */
+/**
+ * Territory match rules of [MatchEngine]: ownership, claims, explosions and their penalty, turns, the
+ * first player and the end of a match.
+ */
 class MatchEngineTest {
 
     /**
@@ -109,8 +112,8 @@ class MatchEngineTest {
         engine.reveal(4)
         engine.reveal(8)
         assertEquals(GameStatus.PLAYING, board.status)
-        assertEquals(1, engine.score(0))
-        assertEquals(1, engine.score(1))
+        assertEquals(1 + PENALTY, engine.score(0))
+        assertEquals(1 + PENALTY, engine.score(1))
     }
 
     @Test
@@ -216,14 +219,14 @@ class MatchEngineTest {
     fun anExplosionDoesNotEndTheMatchWhileSafeCellsAreHidden() {
         val engine = MatchEngine(rowBoard())
         engine.reveal(6) // player 0: 5, 6, 7
-        engine.reveal(4) // player 1 explodes: 4 goes to player 0
-        engine.reveal(8) // player 0 explodes: 8 goes to player 1
+        engine.reveal(4) // player 1 explodes: 4 and the penalty go to player 0
+        engine.reveal(8) // player 0 explodes: 8 and the penalty go to player 1
         assertFalse(engine.isOver)
         assertEquals(3, engine.hiddenCount)
         val last = engine.reveal(10) // player 1: 9, 10, 11
         assertTrue(last.matchOver)
-        assertEquals(4, engine.score(0))
-        assertEquals(4, engine.score(1))
+        assertEquals(4 + PENALTY, engine.score(0))
+        assertEquals(4 + PENALTY, engine.score(1))
         assertEquals(-1, engine.leader)
     }
 
@@ -273,6 +276,7 @@ class MatchEngineTest {
                 val engine = MatchEngine(board, movesPerTurn = 1 + size.ordinal)
                 val picker = Random(size.ordinal * 97L)
                 var moves = 0
+                var explosions = 0
                 while (!engine.isOver) {
                     val hidden = (0 until board.cellCount).filter { engine.isHidden(it) }
                     val cell = hidden[picker.nextInt(hidden.size)]
@@ -281,17 +285,22 @@ class MatchEngineTest {
                     val move = if (picker.nextBoolean()) engine.claim(cell) else engine.reveal(cell)
                     assertTrue("$label move on $cell applies", move.kind != MatchMoveKind.IGNORED)
                     assertEquals("$label mover", player, move.mover)
-                    assertEquals("$label score grows by the cells", before + move.cells.size, engine.score(0) + engine.score(1))
+                    val penalty = if (move.kind == MatchMoveKind.EXPLOSION) PENALTY else 0
+                    assertEquals("$label score grows by the cells", before + move.cells.size + penalty, engine.score(0) + engine.score(1))
                     for (taken in move.cells) assertEquals("$label owner of $taken", move.gainer, engine.owner(taken))
                     assertTrue("$label board never lost", board.status != GameStatus.LOST)
+                    if (move.kind == MatchMoveKind.EXPLOSION) {
+                        explosions++
+                        assertTrue("$label an explosion ends the turn", move.turnEnded || move.matchOver)
+                    }
                     moves++
                 }
                 assertEquals("$label the board is solved", GameStatus.WON, board.status)
                 val unfound = (0 until board.cellCount).count { board.isPresent(it) && board.isMine(it) && !engine.isFound(it) }
                 assertEquals("$label unfound mines stay hidden", unfound, engine.hiddenCount)
                 assertEquals(
-                    "$label every cell is neutral, owned or an unfound mine",
-                    board.presentCount, neutral + engine.score(0) + engine.score(1) + unfound,
+                    "$label every cell is neutral, owned or an unfound mine; the scores add the penalties",
+                    board.presentCount, neutral + engine.score(0) + engine.score(1) - PENALTY * explosions + unfound,
                 )
                 for (cell in 0 until board.cellCount) {
                     if (!board.isPresent(cell)) continue
@@ -499,7 +508,8 @@ class MatchEngineTest {
                     }
                     assertTrue("$label the move applies", move.kind != MatchMoveKind.IGNORED)
                     assertEquals("$label mover", player, move.mover)
-                    assertEquals("$label score grows by the cells", before + move.cells.size, engine.score(0) + engine.score(1))
+                    val penalty = if (move.kind == MatchMoveKind.EXPLOSION) PENALTY else 0
+                    assertEquals("$label score grows by the cells", before + move.cells.size + penalty, engine.score(0) + engine.score(1))
                     for (taken in move.cells) assertEquals("$label owner of $taken", move.gainer, engine.owner(taken))
                     assertTrue("$label board never lost", board.status != GameStatus.LOST)
                     assertEquals("$label no mine goes off on the board", 0, board.detonatedCount)
@@ -510,7 +520,118 @@ class MatchEngineTest {
         }
     }
 
+    // ---------------------------------------------------------------- explosion penalty and turn end
+
+    @Test
+    fun anExplosionGivesTheOpponentTheMineAndThePenalty() {
+        val engine = MatchEngine(rowBoard())
+        val move = engine.reveal(4)
+        assertEquals(MatchMoveKind.EXPLOSION, move.kind)
+        assertEquals(1, move.gainer)
+        assertEquals(1 + PENALTY, move.points)
+        assertArrayEquals("only the mine changes owner", intArrayOf(4), move.cells)
+        assertEquals(1 + PENALTY, engine.score(1))
+        assertEquals(0, engine.score(0))
+        for (cell in 0 until ROW) {
+            assertEquals("owner of $cell", if (cell == 4) 1 else MatchEngine.NO_OWNER, engine.owner(cell))
+        }
+    }
+
+    @Test
+    fun anExplosionEndsTheTurnWithMovesLeft() {
+        val engine = MatchEngine(rowBoard(), movesPerTurn = 3)
+        val move = engine.reveal(4)
+        assertEquals(MatchMoveKind.EXPLOSION, move.kind)
+        assertTrue("the first of three moves ends the turn", move.turnEnded)
+        assertFalse(move.matchOver)
+        assertEquals(1, engine.currentPlayer)
+        assertEquals(3, engine.movesLeft)
+        // The next turn is a whole one; a move in it that does not explode keeps it going.
+        assertFalse(engine.reveal(6).turnEnded)
+        assertEquals(1, engine.currentPlayer)
+        assertEquals(2, engine.movesLeft)
+        val second = engine.reveal(8)
+        assertTrue(second.turnEnded)
+        assertEquals(0, engine.currentPlayer)
+        assertEquals(3, engine.movesLeft)
+        assertEquals(1 + PENALTY, engine.score(0))
+        assertEquals(3 + 1 + PENALTY, engine.score(1))
+    }
+
+    @Test
+    fun aWrongClaimKeepsTheTurnAndGivesNoPenalty() {
+        val engine = MatchEngine(rowBoard(), movesPerTurn = 3)
+        val move = engine.claim(6)
+        assertEquals(MatchMoveKind.WRONG_CLAIM, move.kind)
+        assertFalse(move.turnEnded)
+        assertEquals(0, engine.currentPlayer)
+        assertEquals(2, engine.movesLeft)
+        assertEquals(3, move.points)
+        assertEquals(3, engine.score(1))
+    }
+
+    @Test
+    fun aWarExplosionKeepsTheTurnGoing() {
+        val engine = MatchEngine(rowBoard(), WarRules)
+        val move = engine.reveal(4)
+        assertEquals(MatchMoveKind.EXPLOSION, move.kind)
+        assertFalse(move.turnEnded)
+        assertEquals(0, engine.currentPlayer)
+        assertEquals(WarRules.MOVES_PER_TURN - 1, engine.movesLeft)
+        assertEquals(WarRules.EXPLOSION_POINTS, engine.score(0))
+    }
+
+    // ---------------------------------------------------------------- first player
+
+    @Test
+    fun theSecondPlayerCanStart() {
+        val engine = MatchEngine(rowBoard(), TerritoryRules(2), firstPlayer = 1)
+        assertEquals(1, engine.firstPlayer)
+        assertEquals(1, engine.currentPlayer)
+        assertEquals(0, engine.moveCount)
+        assertEquals(1, engine.reveal(6).mover)
+        val second = engine.claim(4)
+        assertEquals(1, second.mover)
+        assertTrue(second.turnEnded)
+        assertEquals("a round ends only after the other player's turn", 0, engine.round)
+        assertEquals(0, engine.currentPlayer)
+        val third = engine.reveal(8) // player 0 explodes: the turn and the round end
+        assertTrue(third.turnEnded)
+        assertEquals(1, engine.round)
+        assertEquals(1, engine.currentPlayer)
+        assertEquals(3 + 1 + 1 + PENALTY, engine.score(1))
+        assertEquals(3, engine.moveCount)
+    }
+
+    @Test
+    fun aRematchLetsTheOtherPlayerStart() {
+        var first = MatchEngine(rowBoard()).firstPlayer
+        assertEquals("a new match starts with player 0", 0, first)
+        val starts = ArrayList<Int>()
+        repeat(4) {
+            val engine = MatchEngine(rowBoard(), firstPlayer = first)
+            starts.add(engine.currentPlayer)
+            first = engine.rematchFirstPlayer
+        }
+        assertEquals(listOf(0, 1, 0, 1), starts)
+    }
+
+    @Test
+    fun ignoredMovesDoNotCount() {
+        val engine = MatchEngine(rowBoard())
+        assertSame(MatchMove.IGNORED, engine.reveal(1))
+        assertEquals(0, engine.moveCount)
+        engine.reveal(6)
+        assertEquals(1, engine.moveCount)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun aFirstPlayerWhoIsNotAPlayerIsRejected() {
+        MatchEngine(rowBoard(), firstPlayer = MatchEngine.PLAYERS)
+    }
+
     private companion object {
         const val ROW = 12
+        const val PENALTY = TerritoryRules.EXPLOSION_PENALTY
     }
 }

@@ -41,4 +41,24 @@ class AutopilotMarksTest {
             assertTrue("cell $cell", marks.alpha(cell, start) > 0f)
         }
     }
+
+    @Test
+    fun theAnchorGlowsWithTheFirstWaveEvenWhenNothingChanged() {
+        val peak = 1_000L + AutopilotMarks.RISE_NANOS
+        val idle = AutopilotMarks(AutopilotRun.NOTHING, cellCount = 8, startNanos = 1_000L, anchor = 3)
+        assertTrue(idle.alpha(3, peak) > 0.3f)
+        assertEquals(0f, idle.alpha(2, peak), 0f)
+        assertEquals(1_000L + AutopilotMarks.FADE_NANOS, idle.endNanos)
+        assertEquals(0f, idle.alpha(3, idle.endNanos), 0f)
+
+        val moved = AutopilotMarks(run(intArrayOf(2, 5), intArrayOf(0, 1)), cellCount = 8, startNanos = 1_000L, anchor = 3)
+        assertTrue(moved.alpha(3, peak) > 0.3f)
+        assertTrue(moved.alpha(2, peak) > 0.3f)
+        // The anchor does not delay the waves of the run.
+        assertEquals(1_000L + moved.waveStepNanos + AutopilotMarks.FADE_NANOS, moved.endNanos)
+        assertEquals(0f, moved.alpha(5, 1_000L + moved.waveStepNanos / 2), 0f)
+        // An anchor off the board glows nowhere.
+        val off = AutopilotMarks(AutopilotRun.NOTHING, cellCount = 8, startNanos = 1_000L, anchor = 99)
+        for (cell in 0 until 8) assertEquals(0f, off.alpha(cell, peak), 0f)
+    }
 }

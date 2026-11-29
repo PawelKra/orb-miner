@@ -7,7 +7,8 @@ package com.example.spheresweeper.logic
  * The horde only reads the board. It never changes mines, numbers, flags or revealed cells, so the board
  * stays exactly as solvable as it was; an eaten cell keeps its number and can still be played on.
  *
- * Movement: [startDelayMillis] after the clock starts, the horde earns [unitsPerSecond] units per second
+ * Movement: [startDelayMillis] after the clock starts (by default 2 s on the smallest board up to 15 s on
+ * the biggest ones, see [startDelayFor]), the horde earns [unitsPerSecond] units per second
  * of [advance]. It spends them on the next cell in breadth-first order over [links] (the neighbour graph
  * without the pairs a wall separates, with the portal pairs added), so walls stop it and portals carry it
  * over. It eats only revealed cells: a covered cell next to the horde waits until the player reveals it,
@@ -30,12 +31,17 @@ package com.example.spheresweeper.logic
  * (a hint costs [HINT_UNITS]).
  *
  * A frontier cell is a revealed cell with a cell in its scope ([MinesweeperBoard.neighbors]) that is not
- * revealed, not flagged and not a gone-off mine: a place where the player can still make progress. The
- * horde overruns the player ([isOverrun]) when it eats the last uneaten frontier cell. With no uneaten
- * frontier cell at all (every covered cell flagged, say) it cannot overrun the player. The horde stops
- * for good once it has overrun the player or the board is no longer PLAYING.
+ * revealed, not a gone-off mine and not a proven flag: a place where the player can still make progress.
+ * Flags count as for the barricades: a wrong flag or a right one that was a guess leaves the cell under
+ * it open to act on, so flagging the covered cells around the revealed area does not end the frontier.
+ * The horde overruns the player ([isOverrun]) when it eats the last uneaten frontier cell. With no
+ * uneaten frontier cell at all (every covered cell next to the revealed area a proven mine, say) it
+ * cannot overrun the player. The horde stops for good once it has overrun the player or the board is no
+ * longer PLAYING.
  *
- * Everything here is deterministic: the same board, moves and calls give the same horde.
+ * Everything here is deterministic: the same board, moves and calls give the same horde. [state] and
+ * [restore] carry a horde over to the same board rebuilt elsewhere, e.g. after the end of the app's
+ * process.
  */
 class ZombieTrail(
     private val board: MinesweeperBoard,
@@ -44,8 +50,8 @@ class ZombieTrail(
     val start: Int,
     /** Units the horde earns per second once it runs. */
     val unitsPerSecond: Double,
-    /** Clock time before the horde starts to move. */
-    val startDelayMillis: Long = START_DELAY_MILLIS,
+    /** Clock time before the horde starts to move; by default it grows with the board ([startDelayFor]). */
+    val startDelayMillis: Long = startDelayFor(board.presentCount),
 ) {
     private val cellCount = board.cellCount
 
@@ -106,11 +112,16 @@ class ZombieTrail(
         return out.copyOf(n)
     }
 
-    /** True for a revealed cell whose scope still has a cell the player can act on; see [ZombieTrail]. */
+    /**
+     * True for a revealed cell whose scope still has a cell the player can act on: covered, not a mine
+     * that went off and not under a flag the board as the player sees it proves ([provenState]); see
+     * [ZombieTrail].
+     */
     fun isFrontier(cell: Int): Boolean {
         if (!board.isRevealed(cell)) return false
         for (nb in board.neighbors[cell]) {
-            if (!board.isRevealed(nb) && !board.isFlagged(nb) && !board.isDetonated(nb)) return true
+            if (board.isRevealed(nb) || board.isDetonated(nb)) continue
+            if (!board.isFlagged(nb) || provenState()[nb] != PublicDeduction.MINE) return true
         }
         return false
     }
@@ -268,6 +279,61 @@ class ZombieTrail(
     /** Seconds the player has left if the board stays as it is: the start delay plus [unitsToOverrun] at full speed. */
     fun secondsToOverrun(): Double = delayLeftMillis / 1000.0 + unitsToOverrun() / unitsPerSecond
 
+    /**
+     * Everything the horde has done so far: the clock ([clockMillis]), the units not spent ([units]), the
+     * eaten cells in the order eaten ([eaten]), the revealed cells lined up to be eaten next ([queued]),
+     * the covered cells next to the horde it has not crossed ([waiting]) and the crossed cells not lined
+     * up yet ([crossed]), each in the horde's order. See [state] and [restore].
+     */
+    data class State(
+        val clockMillis: Long,
+        val units: Double,
+        val eaten: List<Int>,
+        val queued: List<Int>,
+        val waiting: List<Int>,
+        val crossed: List<Int>,
+    )
+
+    /** The state of the horde now; [restore] gives it back to a new horde on the same board. */
+    fun state(): State = State(
+        clockMillis = clockMillis,
+        units = units,
+        eaten = walk.order.copyOf(walk.eatenCount).toList(),
+        queued = walk.queue.copyOfRange(walk.head, walk.tail).toList(),
+        waiting = walk.waiting.copyOfRange(walk.waitHead, walk.waitTail).toList(),
+        crossed = walk.crossed.copyOf(walk.crossedCount).toList(),
+    )
+
+    /**
+     * Brings this horde, new and not advanced yet, to [saved]: the [state] of a horde with the same
+     * start, links and speed on the same board after the same moves. From then on the same calls give
+     * the same horde as they would have given the one [saved] was taken from. Throws
+     * IllegalArgumentException when [saved] cannot belong to such a horde: a clock or units out of range,
+     * a cell out of range, not in play or listed twice, an eaten or lined-up cell that is not revealed,
+     * or a start cell the horde never found. This horde is then left as it was.
+     */
+    fun restore(saved: State) {
+        require(clockMillis == 0L && units == 0.0 && walk.eatenCount == 0 && !isOverrun) {
+            "the horde has moved already"
+        }
+        require(saved.clockMillis >= 0L) { "negative clock ${saved.clockMillis}" }
+        require(saved.units >= 0.0 && saved.units.isFinite()) { "units ${saved.units}" }
+        val listed = BooleanArray(cellCount)
+        for (list in listOf(saved.eaten, saved.queued, saved.waiting, saved.crossed)) {
+            for (cell in list) {
+                require(cell in 0 until cellCount && board.isPresent(cell)) { "cell $cell out of range or not present" }
+                require(!listed[cell]) { "cell $cell listed twice" }
+                listed[cell] = true
+            }
+        }
+        for (cell in saved.eaten) require(board.isRevealed(cell)) { "eaten cell $cell is not revealed" }
+        for (cell in saved.queued) require(board.isRevealed(cell)) { "lined-up cell $cell is not revealed" }
+        require(listed[start]) { "the start cell $start is not part of the horde" }
+        walk.load(saved.eaten, saved.queued, saved.waiting, saved.crossed)
+        clockMillis = saved.clockMillis
+        units = saved.units
+    }
+
     private val isStopped: Boolean get() = isOverrun || board.status != GameStatus.PLAYING
 
     /**
@@ -393,11 +459,57 @@ class ZombieTrail(
             waitTail = other.waitTail
             crossedCount = other.crossedCount
         }
+
+        /**
+         * Replaces this walk with [eaten] in order, the queue [queued] behind them, the waiting cells
+         * [waiting] and the crossed cells [crossed]; the four lists hold distinct cells. A waiting or a
+         * crossed cell counts as seen. Other cells keep [seen] false: a queued cell is never looked up
+         * in it, and a cell the horde has not met yet was never seen.
+         */
+        fun load(eaten: List<Int>, queued: List<Int>, waiting: List<Int>, crossed: List<Int>) {
+            this.eaten.fill(false)
+            this.queued.fill(false)
+            seen.fill(false)
+            eatenCount = 0
+            head = 0
+            tail = 0
+            for (cell in eaten) {
+                enqueue(cell)
+                eat(cell)
+            }
+            for (cell in queued) enqueue(cell)
+            waitHead = 0
+            waitTail = 0
+            for (cell in waiting) addWaiting(cell)
+            crossedCount = 0
+            for (cell in crossed) {
+                seen[cell] = true
+                this.crossed[crossedCount++] = cell
+            }
+        }
     }
 
     companion object {
-        /** Clock time after the first move before the horde starts. */
-        const val START_DELAY_MILLIS = 15_000L
+        /** Start delay per cell in play, before rounding to whole seconds; see [startDelayFor]. */
+        const val START_DELAY_MILLIS_PER_CELL = 40L
+
+        /** Shortest start delay, on the smallest boards. */
+        const val MIN_START_DELAY_MILLIS = 2_000L
+
+        /** Longest start delay, on the biggest boards. */
+        const val MAX_START_DELAY_MILLIS = 15_000L
+
+        /**
+         * Clock time after the first move before the horde starts on a board with [cellsInPlay] cells:
+         * [START_DELAY_MILLIS_PER_CELL] per cell, rounded to whole seconds and kept within
+         * [MIN_START_DELAY_MILLIS]..[MAX_START_DELAY_MILLIS]. For the board sizes from the smallest up:
+         * 2, 4, 6, 10 and 14 s, then 15 s. A game on a small board takes seconds, so a long delay would
+         * let it end before the horde moves.
+         */
+        fun startDelayFor(cellsInPlay: Int): Long {
+            val millis = cellsInPlay.coerceAtLeast(0).toLong() * START_DELAY_MILLIS_PER_CELL
+            return ((millis + 500L) / 1000L * 1000L).coerceIn(MIN_START_DELAY_MILLIS, MAX_START_DELAY_MILLIS)
+        }
 
         /** Units for a revealed 0. */
         const val ZERO_COST = 0.5
@@ -405,8 +517,12 @@ class ZombieTrail(
         /** Units for a revealed number, and for a cell whose lock is still closed. */
         const val NUMBER_COST = 1.0
 
-        /** Units for a number whose mines have all gone off or carry a proven flag. */
-        const val BARRICADE_COST = 3.0
+        /**
+         * Units for a number whose mines have all gone off or carry a proven flag. Above [NUMBER_COST], so
+         * proven flags slow the horde, but by little enough that a player who never flags keeps up on
+         * the middle levels.
+         */
+        const val BARRICADE_COST = 1.5
 
         /** Units for crossing a covered cell while no revealed cell is left to eat. */
         const val CROSS_COST = 2.0
@@ -414,7 +530,10 @@ class ZombieTrail(
         /** Units a hint gives the horde. */
         const val HINT_UNITS = 8.0
 
-        /** Most units the horde keeps from time while it has nothing to eat or cross. */
-        const val STALL_CAP = BARRICADE_COST
+        /**
+         * Most units the horde keeps from time while it has nothing to eat or cross: the highest price of
+         * one step, so it can always pay for the next cell it eats or crosses.
+         */
+        val STALL_CAP: Double = maxOf(maxOf(ZERO_COST, NUMBER_COST), maxOf(BARRICADE_COST, CROSS_COST))
     }
 }

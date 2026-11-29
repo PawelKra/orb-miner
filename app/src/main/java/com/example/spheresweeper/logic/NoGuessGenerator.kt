@@ -28,6 +28,12 @@ class NoGuessLayout(
      * more than one number. Raised by the search of [NoGuessGenerator.generate] with `reasoningTarget`.
      */
     val reasoning: Int = 0,
+    /**
+     * [DeepSolver.deepSteps] of the solver clearing this layout from [start]: the moves that need three or
+     * more numbers. Above 0 only for a layout of the search of [NoGuessGenerator.generate] with
+     * `deepTarget`, which [LogicSolver] alone does not clear; 0 for every other layout.
+     */
+    val deep: Int = 0,
 )
 
 /**
@@ -149,12 +155,20 @@ object NoGuessGenerator {
      * the result are exactly those without the search. Desktop times for the targets of
      * [BoardSize.hardReasoning]: up to about 200 ms on [BoardSize.GARGANTUAN], median about 100 ms.
      *
+     * With [capOpening] the search is that of [hardenWithCap] instead, the search of the generator
+     * version [FreeGameSpec.GENERATOR_HARD_V4]: the opening of the result is never larger than that of
+     * the layout found as above and at least [OPENING_FLOOR_SHARE] of it, and with [deepTarget] above 0
+     * the search also aims at that many deep steps ([DeepSolver.deepSteps]) and keeps only layouts that
+     * [DeepSolver] clears, so the no-guess guarantee is then one of [DeepSolver]. Without [capOpening]
+     * nothing of this runs and the draws are those of the versions before it existed.
+     *
      * [cancelled] is asked before every drawn layout and every solver pass, and every
      * [CANCEL_INTERVAL] moves drawn by the search. Once it returns true the generator stops with a
      * [CancellationException]; asking it draws nothing from [random].
      *
-     * @throws IllegalArgumentException when [forbidEmptyLines] is set on a [layout] with rooms, or
-     *   [reasoningTarget] or [maxProposals] is negative.
+     * @throws IllegalArgumentException when [forbidEmptyLines] is set on a [layout] with rooms,
+     *   [reasoningTarget], [maxProposals] or [deepTarget] is negative, or [deepTarget] is above 0 without
+     *   [capOpening].
      * @throws CancellationException when [cancelled] returns true.
      */
     fun generate(
@@ -166,11 +180,15 @@ object NoGuessGenerator {
         regionRepairs: Boolean = false,
         reasoningTarget: Int = 0,
         maxProposals: Int = 0,
+        capOpening: Boolean = false,
+        deepTarget: Int = 0,
         cancelled: () -> Boolean = { false },
     ): NoGuessLayout {
         require(!forbidEmptyLines || !layout.hasRooms) { "forbidEmptyLines needs a board without rooms" }
         require(reasoningTarget >= 0) { "negative reasoning target $reasoningTarget" }
         require(maxProposals >= 0) { "negative proposal limit $maxProposals" }
+        require(deepTarget >= 0) { "negative deep target $deepTarget" }
+        require(capOpening || deepTarget == 0) { "a deep target needs capOpening" }
         val lines = if (forbidEmptyLines && layout.lineCount > 0) {
             layout.scopes.indices.filter { layout.isLine(it) }.toIntArray()
         } else {
@@ -181,6 +199,10 @@ object NoGuessGenerator {
             layout.portalMask(), lockCount, if (layout.hasRooms) RoomGates(layout) else null, lines,
             regionRepairs, cancelled,
         )
+        if (capOpening) {
+            if (maxProposals == 0 || (found.reasoning >= reasoningTarget && deepTarget == 0)) return found
+            return hardenWithCap(layout, found, lines, random, reasoningTarget, deepTarget, maxProposals, cancelled)
+        }
         if (found.reasoning >= reasoningTarget || maxProposals == 0) return found
         return harden(layout, found, lines, random, reasoningTarget, maxProposals, cancelled)
     }
@@ -230,93 +252,232 @@ object NoGuessGenerator {
         maxProposals: Int,
         cancelled: () -> Boolean,
     ): NoGuessLayout {
-        val scopes = layout.scopes
-        val cellCount = scopes.size
-        val mines = found.mines.copyOf()
-        if (mines.isEmpty()) return found
-        val present = layout.presentMask()
-        val portals = layout.portalMask()
-        val start = found.start
-        val locks = found.lockThresholds
-        val lockRegions = found.lockRegions
-        val region: IntArray? = if (layout.hasRooms) IntArray(cellCount) { layout.regionOf(it) } else null
-        val blocked = BooleanArray(cellCount) { !present[it] || portals[it] || locks[it] > 0 }
-        blocked[start] = true
-        for (near in scopes[start]) {
-            blocked[near] = true
-            for (ring in scopes[near]) blocked[ring] = true
-        }
-        val mask = BooleanArray(cellCount)
-        for (cell in mines) mask[cell] = true
-        // Per line: mines in its row; per cell: the lines whose row holds it.
-        val lineMines = IntArray(lines?.size ?: 0)
-        val linesOf: Array<IntArray> = if (lines == null) {
-            emptyArray()
-        } else {
-            val owners = Array(cellCount) { ArrayList<Int>() }
-            for ((k, line) in lines.withIndex()) {
-                for (cell in scopes[line]) {
-                    owners[cell].add(k)
-                    if (mask[cell]) lineMines[k]++
-                }
-            }
-            Array(cellCount) { owners[it].toIntArray() }
-        }
-        val solver = LogicSolver(scopes, present)
-        solver.load(mask, locks, lockRegions)
-        solver.reveal(start)
+        if (found.mines.isEmpty()) return found
+        val moves = MineMoves(layout, found, lines)
+        val solver = LogicSolver(layout.scopes, moves.present)
+        solver.load(moves.mask, found.lockThresholds, found.lockRegions)
+        solver.reveal(found.start)
         val opening = solver.revealedCount
         var reasoning = found.reasoning
-        var proposals = 0
-        var rejected = 0L
         val maxRejected = REJECTS_PER_PROPOSAL.toLong() * maxProposals
-        var drawn = 0
-        while (reasoning < target && proposals < maxProposals && rejected < maxRejected) {
-            if (drawn++ % CANCEL_INTERVAL == 0 && cancelled()) {
-                throw CancellationException("layout search cancelled after $proposals proposals")
-            }
-            val index = random.nextInt(mines.size)
-            val from = mines[index]
-            val first = scopes[from]
-            if (first.isEmpty()) {
-                rejected++
-                continue
-            }
-            val second = scopes[first[random.nextInt(first.size)]]
-            if (second.isEmpty()) {
-                rejected++
-                continue
-            }
-            val to = second[random.nextInt(second.size)]
-            if (to == from || mask[to] || blocked[to] || (region != null && region[to] != region[from])) {
-                rejected++
-                continue
-            }
-            if (lines != null && !movesKeepLines(linesOf, lineMines, from, to)) {
-                rejected++
-                continue
-            }
-            proposals++
-            mask[from] = false
-            mask[to] = true
-            solver.load(mask, locks, lockRegions)
-            solver.reveal(start)
+        while (reasoning < target && moves.proposals < maxProposals && moves.rejected < maxRejected) {
+            if (!moves.propose(random, cancelled)) continue
+            solver.load(moves.mask, found.lockThresholds, found.lockRegions)
+            solver.reveal(found.start)
             // The opening is known right after the start is revealed, before the costly part of the solve.
             val keep = solver.revealedCount >= opening && solver.run() && solver.reasoningSteps >= reasoning
             if (keep) {
                 reasoning = solver.reasoningSteps
-                mines[index] = to
-                if (lines != null) {
-                    for (k in linesOf[from]) lineMines[k]--
-                    for (k in linesOf[to]) lineMines[k]++
-                }
+                moves.keep()
             } else {
-                mask[from] = true
-                mask[to] = false
+                moves.undo()
             }
         }
-        mines.sort()
-        return NoGuessLayout(start, mines, found.repairs, found.redraws, locks, lockRegions, reasoning)
+        return moves.result(found, reasoning, 0)
+    }
+
+    /**
+     * The search of [generate] with `capOpening`, the search of [FreeGameSpec.GENERATOR_HARD_V4]: like
+     * [harden], with a bounded opening and, when [deepTarget] is above 0, a target of deep steps.
+     *
+     * The moves are drawn as in [harden]. The opening after a move must lie between
+     * [OPENING_FLOOR_SHARE] of the opening of [found] (rounded down) and that opening itself, so a hard
+     * board never starts with more room to work in than the plain board it grew from, nor with much
+     * less.
+     *
+     * With [deepTarget] 0 every proposal is solved with [LogicSolver] and a move is kept when the solver
+     * clears the board with at least the reasoning steps of the layout so far, as in [harden]. The
+     * search ends at [target] or after [maxProposals] proposals.
+     *
+     * With [deepTarget] above 0 every proposal is solved with [DeepSolver] instead, and a move is kept
+     * when that solver clears the board and neither its reasoning steps nor its deep steps fall, each
+     * counted only up to its target ([target], [deepTarget]): once a target is met the search may trade
+     * steps above it for the other target. The search ends once both targets are met or after
+     * [maxProposals] proposals. The result is cleared by [DeepSolver], which is then the solver of the
+     * no-guess guarantee; [NoGuessLayout.reasoning] and [NoGuessLayout.deep] are those of [DeepSolver].
+     * On a board without deep steps [DeepSolver] makes the moves of [LogicSolver] and counts the same
+     * reasoning steps.
+     *
+     * In both cases the search also ends after [REJECTS_PER_PROPOSAL] times [maxProposals] moves
+     * rejected before solving, and [cancelled] is asked as in [harden].
+     */
+    private fun hardenWithCap(
+        layout: BoardLayout,
+        found: NoGuessLayout,
+        lines: IntArray?,
+        random: Random,
+        target: Int,
+        deepTarget: Int,
+        maxProposals: Int,
+        cancelled: () -> Boolean,
+    ): NoGuessLayout {
+        if (found.mines.isEmpty()) return found
+        val moves = MineMoves(layout, found, lines)
+        val locks = found.lockThresholds
+        val lockRegions = found.lockRegions
+        val start = found.start
+        val logic = LogicSolver(layout.scopes, moves.present)
+        val deep = if (deepTarget > 0) DeepSolver(layout.scopes, moves.present) else null
+        logic.load(moves.mask, locks, lockRegions)
+        logic.reveal(start)
+        val opening = logic.revealedCount
+        val floor = (opening * OPENING_FLOOR_SHARE).toInt()
+        var reasoning = found.reasoning
+        var deepSteps = found.deep
+        val maxRejected = REJECTS_PER_PROPOSAL.toLong() * maxProposals
+        while ((reasoning < target || deepSteps < deepTarget) &&
+            moves.proposals < maxProposals && moves.rejected < maxRejected
+        ) {
+            if (!moves.propose(random, cancelled)) continue
+            val keep: Boolean
+            val newReasoning: Int
+            var newDeep = 0
+            if (deep == null) {
+                logic.load(moves.mask, locks, lockRegions)
+                logic.reveal(start)
+                // The opening is known right after the start is revealed, before the costly part of the solve.
+                keep = logic.revealedCount in floor..opening && logic.run() && logic.reasoningSteps >= reasoning
+                newReasoning = logic.reasoningSteps
+            } else {
+                deep.load(moves.mask, locks, lockRegions)
+                deep.reveal(start)
+                keep = deep.revealedCount in floor..opening && deep.run() &&
+                    minOf(deep.reasoningSteps, target) >= minOf(reasoning, target) &&
+                    minOf(deep.deepSteps, deepTarget) >= minOf(deepSteps, deepTarget)
+                newReasoning = deep.reasoningSteps
+                newDeep = deep.deepSteps
+            }
+            if (keep) {
+                reasoning = newReasoning
+                deepSteps = newDeep
+                moves.keep()
+            } else {
+                moves.undo()
+            }
+        }
+        return moves.result(found, reasoning, deepSteps)
+    }
+
+    /**
+     * Share of the plain board's opening that [hardenWithCap] keeps at least: below it the start would
+     * leave a hard board too little to begin with.
+     */
+    const val OPENING_FLOOR_SHARE = 0.75
+
+    /**
+     * The mine moves of the searches of [generate], on [layout] from the layout [found]: draws a move,
+     * applies it to [mask] and keeps or undoes it. A move takes one random mine to a cell at most two
+     * scope steps away, as described at [harden]; a move that breaks a rule there is rejected before any
+     * solving ([rejected]), an allowed one counts as a proposal ([proposals]).
+     */
+    private class MineMoves(layout: BoardLayout, found: NoGuessLayout, private val lines: IntArray?) {
+        private val scopes = layout.scopes
+        private val cellCount = scopes.size
+        val present = layout.presentMask()
+        private val mines = found.mines.copyOf()
+        private val region: IntArray? = if (layout.hasRooms) IntArray(cellCount) { layout.regionOf(it) } else null
+        private val blocked: BooleanArray
+
+        /** The layout with the move under test applied. */
+        val mask = BooleanArray(cellCount)
+
+        // Per line: mines in its row; per cell: the lines whose row holds it.
+        private val lineMines = IntArray(lines?.size ?: 0)
+        private val linesOf: Array<IntArray>
+
+        var proposals = 0
+            private set
+        var rejected = 0L
+            private set
+        private var drawn = 0
+        private var index = 0
+        private var from = 0
+        private var to = 0
+
+        init {
+            val portals = layout.portalMask()
+            val locks = found.lockThresholds
+            blocked = BooleanArray(cellCount) { !present[it] || portals[it] || locks[it] > 0 }
+            blocked[found.start] = true
+            for (near in scopes[found.start]) {
+                blocked[near] = true
+                for (ring in scopes[near]) blocked[ring] = true
+            }
+            for (cell in mines) mask[cell] = true
+            linesOf = if (lines == null) {
+                emptyArray()
+            } else {
+                val owners = Array(cellCount) { ArrayList<Int>() }
+                for ((k, line) in lines.withIndex()) {
+                    for (cell in scopes[line]) {
+                        owners[cell].add(k)
+                        if (mask[cell]) lineMines[k]++
+                    }
+                }
+                Array(cellCount) { owners[it].toIntArray() }
+            }
+        }
+
+        /**
+         * Draws one move. Asks [cancelled] before the first draw and then every [CANCEL_INTERVAL] draws.
+         * Returns false for a rejected move; otherwise applies it to [mask] and returns true, and the
+         * caller then calls [keep] or [undo].
+         */
+        fun propose(random: Random, cancelled: () -> Boolean): Boolean {
+            if (drawn++ % CANCEL_INTERVAL == 0 && cancelled()) {
+                throw CancellationException("layout search cancelled after $proposals proposals")
+            }
+            index = random.nextInt(mines.size)
+            from = mines[index]
+            val first = scopes[from]
+            if (first.isEmpty()) {
+                rejected++
+                return false
+            }
+            val second = scopes[first[random.nextInt(first.size)]]
+            if (second.isEmpty()) {
+                rejected++
+                return false
+            }
+            to = second[random.nextInt(second.size)]
+            if (to == from || mask[to] || blocked[to] || (region != null && region[to] != region[from])) {
+                rejected++
+                return false
+            }
+            if (lines != null && !movesKeepLines(linesOf, lineMines, from, to)) {
+                rejected++
+                return false
+            }
+            proposals++
+            mask[from] = false
+            mask[to] = true
+            return true
+        }
+
+        /** Keeps the proposed move. */
+        fun keep() {
+            mines[index] = to
+            if (lines != null) {
+                for (k in linesOf[from]) lineMines[k]--
+                for (k in linesOf[to]) lineMines[k]++
+            }
+        }
+
+        /** Takes the proposed move back. */
+        fun undo() {
+            mask[from] = true
+            mask[to] = false
+        }
+
+        /** The kept layout, with the start, repairs, redraws and locks of [found]. */
+        fun result(found: NoGuessLayout, reasoning: Int, deep: Int): NoGuessLayout {
+            val sorted = mines.copyOf()
+            sorted.sort()
+            return NoGuessLayout(
+                found.start, sorted, found.repairs, found.redraws, found.lockThresholds, found.lockRegions,
+                reasoning, deep,
+            )
+        }
     }
 
     /**

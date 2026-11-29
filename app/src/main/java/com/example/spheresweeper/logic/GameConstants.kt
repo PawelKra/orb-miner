@@ -35,6 +35,16 @@ import kotlin.math.roundToInt
  *   board needs about 1 to 4 of them.
  * - [hardMaxProposals]: proposals the search for the hardest level may solve; see [hardProposals]. 0
  *   for a size without hard boards ([supportsHard]).
+ * - [hardRoomDeep], [hardOpenDeep]: deep steps ([DeepSolver.deepSteps], moves that need three or more
+ *   numbers) a board of the hardest level aims at in the generator version
+ *   [FreeGameSpec.GENERATOR_HARD_V4], with rooms and without; see [hardDeep]. Measured so that the
+ *   search reaches them on most boards in time: rooms leave the search far fewer moves that keep a
+ *   board solvable, so they get fewer.
+ * - [hardRoomShare]: percent of the open board's reasoning per safe cell that a board with rooms of the
+ *   hardest level aims at in the generator version [FreeGameSpec.GENERATOR_HARD_V4]; see
+ *   [hardReasoningFor]. Measured so that the search reaches the target on about 90% of boards with
+ *   rooms: it keeps every mine in its room, caps the opening and, on the hardest level, solves every
+ *   proposal with the slower [DeepSolver], so it reaches only about half of the open board's steps.
  */
 enum class BoardSize(
     val frequency: Int,
@@ -52,6 +62,9 @@ enum class BoardSize(
     val hardRoomReasoning: Int = 0,
     val hardOpenReasoning: Int = 0,
     val hardMaxProposals: Int = 0,
+    val hardRoomDeep: Int = 0,
+    val hardOpenDeep: Int = 0,
+    val hardRoomShare: Int = 0,
 ) {
     TINY(
         frequency = 2, mines = 7, lives = 1, hints = 0, walls = 0, wallMaxLength = 0, farCells = 0, lineCells = 0,
@@ -60,37 +73,44 @@ enum class BoardSize(
     SMALL(
         frequency = 3, mines = 17, lives = 1, hints = 1, walls = 2, wallMaxLength = 4, farCells = 3, lineCells = 2,
         islands = 0, portals = 0, locks = 0, rooms = 3,
-        hardRoomReasoning = 4, hardOpenReasoning = 5, hardMaxProposals = 1500,
+        hardRoomReasoning = 4, hardOpenReasoning = 5, hardMaxProposals = 1500, hardRoomDeep = 1, hardOpenDeep = 1,
+        hardRoomShare = 60,
     ),
     MEDIUM(
         frequency = 4, mines = 32, lives = 2, hints = 1, walls = 3, wallMaxLength = 6, farCells = 5, lineCells = 4,
         islands = 0, portals = 0, locks = 0, rooms = 4,
-        hardRoomReasoning = 6, hardOpenReasoning = 10, hardMaxProposals = 2500,
+        hardRoomReasoning = 6, hardOpenReasoning = 10, hardMaxProposals = 2500, hardRoomDeep = 1, hardOpenDeep = 2,
+        hardRoomShare = 50,
     ),
     LARGE(
         frequency = 5, mines = 53, lives = 3, hints = 2, walls = 4, wallMaxLength = 8, farCells = 8, lineCells = 6,
         islands = 0, portals = 1, locks = 2, rooms = 6,
-        hardRoomReasoning = 10, hardOpenReasoning = 18, hardMaxProposals = 3000,
+        hardRoomReasoning = 10, hardOpenReasoning = 18, hardMaxProposals = 3000, hardRoomDeep = 1, hardOpenDeep = 3,
+        hardRoomShare = 50,
     ),
     HUGE(
         frequency = 6, mines = 80, lives = 4, hints = 2, walls = 5, wallMaxLength = 10, farCells = 11, lineCells = 8,
         islands = 0, portals = 1, locks = 3, rooms = 8,
-        hardRoomReasoning = 13, hardOpenReasoning = 26, hardMaxProposals = 4000,
+        hardRoomReasoning = 13, hardOpenReasoning = 26, hardMaxProposals = 4000, hardRoomDeep = 1, hardOpenDeep = 3,
+        hardRoomShare = 50,
     ),
     GIANT(
         frequency = 8, mines = 145, lives = 5, hints = 3, walls = 7, wallMaxLength = 14, farCells = 18, lineCells = 12,
         islands = 0, portals = 2, locks = 5, rooms = 11,
-        hardRoomReasoning = 20, hardOpenReasoning = 40, hardMaxProposals = 6000,
+        hardRoomReasoning = 20, hardOpenReasoning = 40, hardMaxProposals = 6000, hardRoomDeep = 2, hardOpenDeep = 3,
+        hardRoomShare = 55,
     ),
     MEGA(
         frequency = 9, mines = 187, lives = 6, hints = 3, walls = 8, wallMaxLength = 16, farCells = 22, lineCells = 14,
         islands = 0, portals = 2, locks = 6, rooms = 14,
-        hardRoomReasoning = 25, hardOpenReasoning = 52, hardMaxProposals = 7000,
+        hardRoomReasoning = 25, hardOpenReasoning = 52, hardMaxProposals = 7000, hardRoomDeep = 2, hardOpenDeep = 3,
+        hardRoomShare = 53,
     ),
     GARGANTUAN(
         frequency = 10, mines = 235, lives = 7, hints = 4, walls = 9, wallMaxLength = 18, farCells = 27, lineCells = 16,
         islands = 0, portals = 3, locks = 8, rooms = 17,
-        hardRoomReasoning = 28, hardOpenReasoning = 60, hardMaxProposals = 8000,
+        hardRoomReasoning = 28, hardOpenReasoning = 60, hardMaxProposals = 8000, hardRoomDeep = 2, hardOpenDeep = 4,
+        hardRoomShare = 56,
     );
 
     val cellCount: Int get() = 10 * frequency * frequency + 2
@@ -140,6 +160,58 @@ enum class BoardSize(
         require(level in 1..HARD_LEVELS) { "hard level $level outside 1..$HARD_LEVELS" }
         val full = if (withRooms) hardRoomReasoning else hardOpenReasoning
         return (full * level + HARD_LEVELS - 1) / HARD_LEVELS
+    }
+
+    /**
+     * Reasoning steps a hard board of [level] (1..[HARD_LEVELS]) with [safeCells] safe cells aims at in
+     * the generator version [FreeGameSpec.GENERATOR_HARD_V4].
+     *
+     * Without rooms ([withRooms] false, also a board with walls but no rooms): the same steps per safe
+     * cell as the open board of the level ([hardReasoning] without rooms, over the [cellCount] - [mines]
+     * safe cells of a board without ocean), rounded up.
+     *
+     * With rooms: on the lowest level the same as without rooms; on the hardest level [hardRoomShare]
+     * percent of the open board's steps per safe cell, rounded up, but never fewer than on the lowest
+     * level; on the levels between, the steps between these two in equal parts, rounded up. Rooms leave
+     * the search far fewer moves, and on the hardest level it solves fewer proposals, with the slower
+     * [DeepSolver], than on the level below, so it reaches about as many steps on both. The steps
+     * between keep every level at or above the one below it, and the hardest level also aims at
+     * [hardDeep] deep steps.
+     */
+    fun hardReasoningFor(withRooms: Boolean, safeCells: Int, level: Int): Int {
+        require(safeCells >= 0) { "negative safe cell count $safeCells" }
+        val openSafe = cellCount - mines
+        val open = hardReasoning(false, level)
+        if (!withRooms) return (open * safeCells + openSafe - 1) / openSafe
+        val first = hardReasoningFor(false, safeCells, 1)
+        val hardest = 100 * openSafe
+        val last = (hardReasoning(false, HARD_LEVELS) * hardRoomShare * safeCells + hardest - 1) / hardest
+        val rise = maxOf(0, last - first) * (level - 1)
+        return first + (rise + HARD_LEVELS - 2) / (HARD_LEVELS - 1)
+    }
+
+    /**
+     * Deep steps a hard board of [level] (1..[HARD_LEVELS]) aims at in the generator version
+     * [FreeGameSpec.GENERATOR_HARD_V4]: [hardRoomDeep] for a board with rooms ([withRooms]),
+     * [hardOpenDeep] without, on the hardest level only; 0 below it, whose boards [LogicSolver] clears.
+     */
+    fun hardDeep(withRooms: Boolean, level: Int): Int {
+        require(supportsHard) { "$this has no hard boards" }
+        require(level in 1..HARD_LEVELS) { "hard level $level outside 1..$HARD_LEVELS" }
+        if (level < HARD_LEVELS) return 0
+        return if (withRooms) hardRoomDeep else hardOpenDeep
+    }
+
+    /**
+     * Proposals the search of the generator version [FreeGameSpec.GENERATOR_HARD_V4] may solve for a
+     * hard board of [level] (1..[HARD_LEVELS]). Below the hardest level: [hardProposals], twice that
+     * with rooms ([withRooms]), where far fewer moves keep the board solvable. On the hardest level, whose
+     * proposals are solved with the slower [DeepSolver]: [hardMaxProposals] with or without rooms, which
+     * keeps the search of [GARGANTUAN] below half a second on a desktop.
+     */
+    fun hardProposalsFor(withRooms: Boolean, level: Int): Int {
+        val proposals = hardProposals(level)
+        return if (withRooms && level < HARD_LEVELS) 2 * proposals else proposals
     }
 
     /**

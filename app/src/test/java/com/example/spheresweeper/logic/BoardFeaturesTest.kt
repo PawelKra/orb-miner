@@ -23,15 +23,24 @@ class BoardFeaturesTest {
         assertEquals(emptySet<BoardFeature>(), featuresOf(Branch.TRUNK))
     }
 
-    /** Branches with rooms also show the rooms and the walls between them, and nothing else. */
+    /** The locks branch starts with rooms alone, which show the walls between them, and nothing else. */
     @Test
     fun firstLevelOfEachBranchShowsItsOwnFeature() {
-        val rooms = setOf(BoardFeature.WALLS, BoardFeature.ROOMS)
         assertEquals(setOf(BoardFeature.WALLS), featuresOf(Branch.WALLS))
         assertEquals(setOf(BoardFeature.FAR), featuresOf(Branch.FAR))
-        assertEquals(rooms + BoardFeature.LINES, featuresOf(Branch.LINES))
+        assertEquals(setOf(BoardFeature.LINES), featuresOf(Branch.LINES))
         assertEquals(setOf(BoardFeature.PORTALS), featuresOf(Branch.PORTALS))
-        assertEquals(rooms + BoardFeature.LOCKS, featuresOf(Branch.LOCKS))
+        assertEquals(setOf(BoardFeature.WALLS, BoardFeature.ROOMS), featuresOf(Branch.LOCKS))
+    }
+
+    @Test
+    fun locksJoinTheRoomsAfterTheRoomsOnlyLevels() {
+        val spec = Campaign.levels(Branch.LOCKS)[Campaign.ROOMS_ONLY_LEVELS.last]
+        val level = Campaign.buildLevel(spec, geometry(spec.frequency))
+        assertEquals(
+            listOf(BoardFeature.WALLS, BoardFeature.ROOMS, BoardFeature.LOCKS),
+            BoardFeatures.of(level.layout, level.board).toList(),
+        )
     }
 
     @Test
@@ -60,6 +69,6 @@ class BoardFeaturesTest {
         val spec = Campaign.levels(Branch.MIXED).last()
         val level = Campaign.buildLevel(spec, geometry(spec.frequency))
         val features = BoardFeatures.of(level.layout, level.board).toList()
-        assertEquals(listOf(BoardFeature.WALLS, BoardFeature.ROOMS, BoardFeature.FAR, BoardFeature.LINES), features)
+        assertEquals(listOf(BoardFeature.WALLS, BoardFeature.FAR, BoardFeature.LINES), features)
     }
 }
