@@ -2,7 +2,7 @@
 <resources>
     <string name="match_title">Gra o teren</string>
     <string name="match_card_subtitle">Dwóch graczy na jednym telefonie, na zmianę. Więcej pól wygrywa.</string>
-    <string name="match_rules">Odkryte pola i trafnie wskazane miny są Twoje. Pole wskazane błędnie jako mina idzie do rywala. Wybuch miny od razu kończy turę, a rywal dostaje minę i 14 pól premii. Obszar startowy jest niczyj. Gra kończy się z ostatnim bezpiecznym polem. W rewanżu zaczyna drugi gracz. Ściany jak w wolnej grze.</string>
+    <string name="match_rules">Odkryte pola i trafnie wskazane miny są Twoje. Pole wskazane błędnie jako mina idzie do rywala. Wybuch miny od razu kończy turę, a rywal dostaje minę i 14 pól premii. Obszar startowy jest niczyj. Gra kończy się z ostatnim bezpiecznym polem. W rewanżu zaczyna drugi gracz. Ściany jak w Grze losowej.</string>
     <string name="match_size">Plansza</string>
     <string name="match_moves_per_turn">Ruchy na turę</string>
     <plurals name="match_moves_desc">
@@ -39,7 +39,7 @@
     <string name="match_keep_playing">Grajcie dalej</string>
 
     <string name="how_to_match_title">Dwóch graczy</string>
-    <string name="how_to_match">W grze o teren dwie osoby grają na zmianę na jednym telefonie. Odkryte pola i trafnie wskazane miny są Twoje. Pole błędnie wskazane jako mina idzie do rywala. Mina, która wybuchnie, od razu kończy Twoją turę, a rywal dostaje ją i 14 pól premii, więc zgadywanie się nie opłaca. Gra kończy się z ostatnim bezpiecznym polem, a miny, których nikt nie znalazł, nie należą do nikogo. Wygrywa ten, kto ma więcej pól. W rewanżu zaczyna drugi gracz. Gest na odkrytej liczbie działa jak w wolnej grze: odkrywa resztę pól wokół niej albo wskazuje miny wokół niej, w jednym ruchu.</string>
+    <string name="how_to_match">W grze o teren dwie osoby grają na zmianę na jednym telefonie. Odkryte pola i trafnie wskazane miny są Twoje. Pole błędnie wskazane jako mina idzie do rywala. Mina, która wybuchnie, od razu kończy Twoją turę, a rywal dostaje ją i 14 pól premii, więc zgadywanie się nie opłaca. Gra kończy się z ostatnim bezpiecznym polem, a miny, których nikt nie znalazł, nie należą do nikogo. Wygrywa ten, kto ma więcej pól. W rewanżu zaczyna drugi gracz. Gest na odkrytej liczbie działa jak w Grze losowej: odkrywa resztę pól wokół niej albo wskazuje miny wokół niej, w jednym ruchu.</string>
 
     <string name="match_mode">Tryb</string>
     <string name="match_mode_territory">Teren</string>
@@ -47,7 +47,7 @@
 
     <string name="war_title">Wojna pięciu ruchów</string>
     <string name="war_card_subtitle">Każdy gracz ma 5 ruchów. Więcej punktów wygrywa.</string>
-    <string name="war_rules">Gracze robią po 5 ruchów, jeden po drugim. W rewanżu zaczyna drugi gracz. Odkryte pole daje całą swoją liczbę plus 1 punkt za każde inne pole odkryte razem z nim (za te pola najwyżej 10). Trafnie wskazana mina +3, błędnie wskazana −3, wybuch miny −5. Gest na odkrytej liczbie to jeden ruch: +1 za każde odkryte nim pole, razem najwyżej 10, i +3 za każdą wskazaną minę. Przy remisie każdy gracz robi jeszcze po jednym ruchu, aż ktoś prowadzi. Ściany jak w wolnej grze.</string>
+    <string name="war_rules">Gracze robią po 5 ruchów, jeden po drugim. W rewanżu zaczyna drugi gracz. Odkryte pole daje całą swoją liczbę plus 1 punkt za każde inne pole odkryte razem z nim (za te pola najwyżej 10). Trafnie wskazana mina +3, błędnie wskazana −3, wybuch miny −5. Gest na odkrytej liczbie to jeden ruch: +1 za każde odkryte nim pole, razem najwyżej 10, i +3 za każdą wskazaną minę. Przy remisie każdy gracz robi jeszcze po jednym ruchu, aż ktoś prowadzi. Ściany jak w Grze losowej.</string>
     <string name="war_score_desc">Gracz %1$d, punkty: %2$d</string>
     <string name="war_score_turn_desc">Gracz %1$d, punkty: %2$d, teraz jego tura</string>
     <string name="war_turn_tie_break">Dogrywka: ruch gracza %1$d</string>

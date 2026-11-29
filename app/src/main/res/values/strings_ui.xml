@@ -78,7 +78,7 @@
     <string name="result_time">Czas: %1$s</string>
     <string name="result_new_best">Nowy rekord!</string>
 
-    <string name="menu_free_play">Wolna gra</string>
+    <string name="menu_free_play">Gra losowa</string>
 
     <string name="campaign_title">Kampania</string>
     <string name="campaign_card_subtitle">Ukończone poziomy: %1$d/%2$d</string>
@@ -148,10 +148,10 @@
     <string name="feature_card_ok">OK</string>
     <string name="action_feature_help">Objaśnij pola tej planszy</string>
 
-    <string name="setting_random_walls">Ściany i pokoje w wolnej grze</string>
+    <string name="setting_random_walls">Ściany i pokoje w Grze losowej</string>
     <string name="setting_random_walls_desc">Wyłącz, aby losować plansze bez ścian i pokoi. Kampania się nie zmienia.</string>
 
-    <string name="zombie_section">Pogoń</string>
+    <string name="zombie_section">Zombi — Pogoń</string>
     <string name="zombie_title">Zombi — Pogoń</string>
     <string name="zombie_card_subtitle">Horda zjada odkryte pola. Odkrywaj nowe szybciej, niż ona je pożera.</string>
     <string name="zombie_rules">Horda rusza z pola startowego po Twoim pierwszym ruchu: po 2 s na najmniejszej planszy, do 15 s na największych. Zjada odkryte pola, jedno po drugim. Ściany ją zatrzymują, przeskoki przepuszczają. Zakrytych pól nie zjada, ale gdy utknie, powoli przez nie przechodzi. Zera zjada najszybciej, liczby wolniej, a barykady najwolniej. Barykadę tworzą tylko trafione miny i flagi, które wynikają z widocznych liczb lub licznika min. Przegrywasz, gdy horda zje ostatnią liczbę z zakrytym polem w zasięgu. Pole z flagą liczy się jako zakryte, chyba że flaga wynika z widocznych liczb lub licznika min. Podpowiedź przyspiesza hordę. Wygrana podnosi poziom, przegrana go obniża. Po pierwszym ruchu wyjście z gry liczy się jako przegrana. Gdy system zamknie aplikację w tle, pogoń wróci przy następnym starcie.</string>
@@ -170,5 +170,5 @@
     <string name="zombie_restore_failed_message">Zapisanej pogoni nie udało się odtworzyć. Nie liczy się ani jako wygrana, ani jako przegrana, a Twój poziom się nie zmienia.</string>
     <string name="zombie_restore_failed_ok">OK</string>
     <string name="how_to_zombie_title">Zombi — Pogoń</string>
-    <string name="how_to_zombie">Grasz sam na czas. Po Twoim pierwszym ruchu z pola startowego rusza horda: po 2 s na najmniejszej planszy, do 15 s na największych. Zjada odkryte pola, jedno po drugim, coraz dalej od startu. Ściany ją zatrzymują, przeskoki przepuszczają. Zakrytych pól nie zjada, ale gdy utknie, powoli przez nie przechodzi. Zjedzone pole dostaje zielony odcień, ale nadal pokazuje liczbę i możesz na nim grać. Zero horda zjada najszybciej, liczbę wolniej, a barykadę najwolniej. Barykadę tworzą trafione miny i flagi, które wynikają z widocznych liczb lub licznika min. Błędna flaga ani trafna flaga postawiona na chybił trafił nie spowalnia hordy. Przegrywasz, gdy horda zje ostatnią odkrytą liczbę z zakrytym polem w zasięgu. Pole z flagą liczy się jako zakryte, chyba że flaga wynika z widocznych liczb lub licznika min. Wygrywasz, gdy odkryjesz wszystkie bezpieczne pola. Pasek w rogu pokazuje, ile sekund przewagi Ci zostało, a strzałka przy brzegu kuli wskazuje hordę po drugiej stronie. Podpowiedź przyspiesza hordę. Prędkość hordy zależy od Twojego tempa w wolnej grze i od poziomu. Wygrana podnosi poziom, przegrana go obniża. Po pierwszym ruchu wyjście z gry liczy się jako przegrana. Gdy system zamknie aplikację w tle, pogoń wróci przy następnym starcie. Karty z opisem planszy otworzysz tylko przed pierwszym ruchem. Pogoń nie liczy się do statystyk ani rekordów.</string>
+    <string name="how_to_zombie">Grasz sam na czas. Po Twoim pierwszym ruchu z pola startowego rusza horda: po 2 s na najmniejszej planszy, do 15 s na największych. Zjada odkryte pola, jedno po drugim, coraz dalej od startu. Ściany ją zatrzymują, przeskoki przepuszczają. Zakrytych pól nie zjada, ale gdy utknie, powoli przez nie przechodzi. Zjedzone pole dostaje zielony odcień, ale nadal pokazuje liczbę i możesz na nim grać. Zero horda zjada najszybciej, liczbę wolniej, a barykadę najwolniej. Barykadę tworzą trafione miny i flagi, które wynikają z widocznych liczb lub licznika min. Błędna flaga ani trafna flaga postawiona na chybił trafił nie spowalnia hordy. Przegrywasz, gdy horda zje ostatnią odkrytą liczbę z zakrytym polem w zasięgu. Pole z flagą liczy się jako zakryte, chyba że flaga wynika z widocznych liczb lub licznika min. Wygrywasz, gdy odkryjesz wszystkie bezpieczne pola. Pasek w rogu pokazuje, ile sekund przewagi Ci zostało, a strzałka przy brzegu kuli wskazuje hordę po drugiej stronie. Podpowiedź przyspiesza hordę. Prędkość hordy zależy od Twojego tempa w zwykłych Grach losowych i od poziomu. Gra nie bierze tu pod uwagę Esencji ani trudniejszych plansz. Wygrana podnosi poziom, przegrana go obniża. Po pierwszym ruchu wyjście z gry liczy się jako przegrana. Gdy system zamknie aplikację w tle, pogoń wróci przy następnym starcie. Karty z opisem planszy otworzysz tylko przed pierwszym ruchem. Pogoń nie liczy się do statystyk ani rekordów.</string>
 </resources>

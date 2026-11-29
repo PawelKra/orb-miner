@@ -2,7 +2,7 @@
 <resources>
     <string name="frozen_title">Frozen sphere</string>
     <string name="frozen_card_subtitle">Every number is shown from the start and no new one ever appears.</string>
-    <string name="frozen_rules">Mark every covered cell: a flag for a mine, a reveal for a safe cell. A revealed cell shows a dash, not a number. The numbers you see are always enough to work everything out without guessing. A mine costs a life as in a free game. Walls as in a free game, without rooms or padlocks. A hard puzzle also makes you combine three or more numbers at once.</string>
+    <string name="frozen_rules">Mark every covered cell: a flag for a mine, a reveal for a safe cell. A revealed cell shows a dash, not a number. The numbers you see are always enough to work everything out without guessing. A mine costs a life as in a Random game. Walls as in a Random game, without rooms or padlocks. A hard puzzle also makes you combine three or more numbers at once.</string>
     <!-- Choice of the tier of the next frozen puzzle in the menu card, above the board sizes. -->
     <string name="frozen_tier">Difficulty</string>
     <string name="frozen_tier_normal">Normal</string>

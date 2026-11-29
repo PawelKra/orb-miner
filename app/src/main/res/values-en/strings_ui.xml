@@ -68,7 +68,7 @@
     <string name="result_time">Time: %1$s</string>
     <string name="result_new_best">New best time!</string>
 
-    <string name="menu_free_play">Free play</string>
+    <string name="menu_free_play">Random game</string>
 
     <string name="campaign_title">Campaign</string>
     <string name="campaign_card_subtitle">Levels completed: %1$d/%2$d</string>
@@ -138,10 +138,10 @@
     <string name="feature_card_ok">OK</string>
     <string name="action_feature_help">Explain the cells of this board</string>
 
-    <string name="setting_random_walls">Walls and rooms in free play</string>
+    <string name="setting_random_walls">Walls and rooms in Random games</string>
     <string name="setting_random_walls_desc">Turn off to draw boards without walls and rooms. The campaign stays the same.</string>
 
-    <string name="zombie_section">Pursuit</string>
+    <string name="zombie_section">Zombies — Pursuit</string>
     <string name="zombie_title">Zombies — Pursuit</string>
     <string name="zombie_card_subtitle">A horde eats the revealed cells. Reveal new ones faster than it devours them.</string>
     <string name="zombie_rules">The horde sets off from the start cell after your first move: 2 s later on the smallest board, up to 15 s later on the biggest ones. It eats revealed cells one by one. Walls stop it and portals let it through. It does not eat covered cells, but when it gets stuck it slowly crosses them. It eats zeros fastest, numbers slower and barricades slowest. Only exploded mines and flags proved by the visible numbers or the mine counter form a barricade. You lose when it eats the last number with a covered cell in range. A flagged cell counts as covered unless the visible numbers or the mine counter prove the flag. A hint speeds the horde up. A win raises your level and a loss lowers it. After your first move, leaving the game counts as a loss. If the system closes the app in the background, the pursuit comes back at the next start.</string>
@@ -160,5 +160,5 @@
     <string name="zombie_restore_failed_message">The saved pursuit could not be restored. It counts neither as a win nor as a loss, and your level stays the same.</string>
     <string name="zombie_restore_failed_ok">OK</string>
     <string name="how_to_zombie_title">Zombies — Pursuit</string>
-    <string name="how_to_zombie">You play alone against the clock. After your first move a horde sets off from the start cell: 2 s later on the smallest board, up to 15 s later on the biggest ones. It eats revealed cells one by one, further and further from the start. Walls stop it and portals let it through. It does not eat covered cells, but when it gets stuck it slowly crosses them. An eaten cell turns green but still shows its number, and you can still play on it. The horde eats a zero fastest, a number slower and a barricade slowest. Exploded mines and flags proved by the visible numbers or the mine counter form a barricade. A wrong flag or a correct guess does not slow the horde. You lose when the horde eats the last revealed number with a covered cell in range. A flagged cell counts as covered unless the visible numbers or the mine counter prove the flag. You win when you reveal every safe cell. The bar in the corner shows how many seconds ahead you are, and an arrow at the edge of the ball points to the horde on the far side. A hint speeds the horde up. The speed of the horde follows your pace in free play and your level. A win raises the level and a loss lowers it. After your first move, leaving the game counts as a loss. If the system closes the app in the background, the pursuit comes back at the next start. The board feature cards open only before your first move. Pursuits count neither in the statistics nor in the best times.</string>
+    <string name="how_to_zombie">You play alone against the clock. After your first move a horde sets off from the start cell: 2 s later on the smallest board, up to 15 s later on the biggest ones. It eats revealed cells one by one, further and further from the start. Walls stop it and portals let it through. It does not eat covered cells, but when it gets stuck it slowly crosses them. An eaten cell turns green but still shows its number, and you can still play on it. The horde eats a zero fastest, a number slower and a barricade slowest. Exploded mines and flags proved by the visible numbers or the mine counter form a barricade. A wrong flag or a correct guess does not slow the horde. You lose when the horde eats the last revealed number with a covered cell in range. A flagged cell counts as covered unless the visible numbers or the mine counter prove the flag. You win when you reveal every safe cell. The bar in the corner shows how many seconds ahead you are, and an arrow at the edge of the ball points to the horde on the far side. A hint speeds the horde up. The speed of the horde follows your pace in normal Random games and your level. Essence and harder boards are not included. A win raises the level and a loss lowers it. After your first move, leaving the game counts as a loss. If the system closes the app in the background, the pursuit comes back at the next start. The board feature cards open only before your first move. Pursuits count neither in the statistics nor in the best times.</string>
 </resources>

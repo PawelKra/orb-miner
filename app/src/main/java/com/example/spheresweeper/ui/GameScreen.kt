@@ -276,7 +276,7 @@ fun GameScreen(vm: GameViewModel) {
                     hardness = shown.hardness,
                     compact = landscape,
                     onPlayAgain = { vm.restart() },
-                    onMenu = { vm.backToMenu() },
+                    onMenu = { vm.exitGame() },
                 )
                 is GameResult.Level -> LevelResultCard(
                     level = shown.level,
@@ -297,7 +297,7 @@ fun GameScreen(vm: GameViewModel) {
                     unownedMines = shown.unownedMines,
                     compact = landscape,
                     onPlayAgain = { vm.restart() },
-                    onMenu = { vm.backToMenu() },
+                    onMenu = { vm.exitGame() },
                 )
                 is GameResult.Zombie -> ZombieResultCard(
                     won = shown.won,
@@ -307,7 +307,7 @@ fun GameScreen(vm: GameViewModel) {
                     timeMillis = shown.timeMillis,
                     compact = landscape,
                     onPlayAgain = { vm.restart() },
-                    onMenu = { vm.backToMenu() },
+                    onMenu = { vm.exitGame() },
                 )
                 null -> Unit
             }
@@ -659,7 +659,7 @@ private fun PlayerPill(vm: GameViewModel, player: Int) {
 /**
  * End of a match: the winner in their colour, or a draw, and the scores of both players (cells in a
  * territory match, points in a war; see [mode]), with a new match on the same settings and the way back
- * to the menu. [unownedMines] mines nobody found count for nobody; the card names their number when
+ * to the match screen. [unownedMines] mines nobody found count for nobody; the card names their number when
  * there are any.
  */
 @Composable

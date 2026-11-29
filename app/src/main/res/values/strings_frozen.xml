@@ -2,7 +2,7 @@
 <resources>
     <string name="frozen_title">Zastygła kula</string>
     <string name="frozen_card_subtitle">Wszystkie liczby widać od początku i żadna nowa się nie pojawi.</string>
-    <string name="frozen_rules">Wskaż każde zakryte pole: flaga to mina, odkrycie to pole bezpieczne. Odkryte pole nie pokazuje liczby, tylko kreskę. Liczby, które widzisz, zawsze wystarczą, żeby wszystko wywnioskować bez zgadywania. Mina zabiera życie jak w wolnej grze. Ściany jak w wolnej grze, bez pokoi i kłódek. Trudna łamigłówka wymaga też łączenia trzech liczb lub więcej naraz.</string>
+    <string name="frozen_rules">Wskaż każde zakryte pole: flaga to mina, odkrycie to pole bezpieczne. Odkryte pole nie pokazuje liczby, tylko kreskę. Liczby, które widzisz, zawsze wystarczą, żeby wszystko wywnioskować bez zgadywania. Mina zabiera życie jak w Grze losowej. Ściany jak w Grze losowej, bez pokoi i kłódek. Trudna łamigłówka wymaga też łączenia trzech liczb lub więcej naraz.</string>
     <!-- Choice of the tier of the next frozen puzzle in the menu card, above the board sizes. -->
     <string name="frozen_tier">Trudność</string>
     <string name="frozen_tier_normal">Zwykła</string>

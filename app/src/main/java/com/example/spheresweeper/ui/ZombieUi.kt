@@ -202,7 +202,7 @@ internal fun ZombieAdvantageBar(vm: GameViewModel, modifier: Modifier = Modifier
 
 /**
  * End of a zombie pursuit: escape, the horde, or a mine that took the last life; the level played and
- * the level of the next game; the time; a new pursuit on the same size and the way back to the menu.
+ * the level of the next game; the time; a new pursuit on the same size and the way back to the zombie screen.
  */
 @Composable
 internal fun ZombieResultCard(

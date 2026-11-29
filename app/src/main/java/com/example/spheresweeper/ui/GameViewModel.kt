@@ -1170,12 +1170,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Leaves the game screen: to the campaign map after a level, to the menu after a free game. The
-     * stored copy of the game is removed.
+     * Leaves the game screen for the screen of the game's mode ([exitScreenOf]): the campaign map after a
+     * level, the mode screen after any other game. The stored copy of the game is removed.
      */
     fun exitGame() {
         leaveGame()
-        screen = if (config is GameConfig.Level) Screen.CAMPAIGN else Screen.MENU
+        screen = exitScreenOf(config)
     }
 
     /**

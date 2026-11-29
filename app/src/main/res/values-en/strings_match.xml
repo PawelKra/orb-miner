@@ -2,7 +2,7 @@
 <resources>
     <string name="match_title">Territory</string>
     <string name="match_card_subtitle">Two players take turns on one phone. More cells wins.</string>
-    <string name="match_rules">Cells you reveal and mines you mark correctly are yours. A safe cell marked as a mine goes to your opponent. A mine that goes off ends your turn at once, and your opponent gets the mine plus 14 bonus cells. The start area belongs to nobody. The match ends with the last safe cell. In a rematch the other player starts. Walls as in free play.</string>
+    <string name="match_rules">Cells you reveal and mines you mark correctly are yours. A safe cell marked as a mine goes to your opponent. A mine that goes off ends your turn at once, and your opponent gets the mine plus 14 bonus cells. The start area belongs to nobody. The match ends with the last safe cell. In a rematch the other player starts. Walls as in Random games.</string>
     <string name="match_size">Board</string>
     <string name="match_moves_per_turn">Moves per turn</string>
     <plurals name="match_moves_desc">
@@ -37,7 +37,7 @@
     <string name="match_keep_playing">Keep playing</string>
 
     <string name="how_to_match_title">Two players</string>
-    <string name="how_to_match">In a territory match two players take turns on one phone. Cells you reveal and mines you mark correctly are yours. A safe cell marked as a mine goes to your opponent. A mine that goes off ends your turn at once, and your opponent gets it plus 14 bonus cells, so guessing does not pay. The match ends with the last safe cell, and mines nobody found belong to nobody. Whoever has more cells wins. In a rematch the other player starts. Gestures on a revealed number work as in free play: they reveal the rest of the cells around it or mark the mines around it, in one move.</string>
+    <string name="how_to_match">In a territory match two players take turns on one phone. Cells you reveal and mines you mark correctly are yours. A safe cell marked as a mine goes to your opponent. A mine that goes off ends your turn at once, and your opponent gets it plus 14 bonus cells, so guessing does not pay. The match ends with the last safe cell, and mines nobody found belong to nobody. Whoever has more cells wins. In a rematch the other player starts. Gestures on a revealed number work as in Random games: they reveal the rest of the cells around it or mark the mines around it, in one move.</string>
 
     <string name="match_mode">Mode</string>
     <string name="match_mode_territory">Territory</string>
@@ -45,7 +45,7 @@
 
     <string name="war_title">Five-move war</string>
     <string name="war_card_subtitle">Each player has 5 moves. More points wins.</string>
-    <string name="war_rules">The players make 5 moves each, one after the other. In a rematch the other player starts. A revealed cell scores its full number, plus 1 for each other cell revealed with it (at most 10 for those cells). A mine marked correctly +3, a wrong mark −3, a mine that goes off −5. A gesture on a revealed number is one move: +1 for each cell it reveals, at most 10 in all, and +3 for each mine it marks. On a tie each player makes one more move until someone leads. Walls as in free play.</string>
+    <string name="war_rules">The players make 5 moves each, one after the other. In a rematch the other player starts. A revealed cell scores its full number, plus 1 for each other cell revealed with it (at most 10 for those cells). A mine marked correctly +3, a wrong mark −3, a mine that goes off −5. A gesture on a revealed number is one move: +1 for each cell it reveals, at most 10 in all, and +3 for each mine it marks. On a tie each player makes one more move until someone leads. Walls as in Random games.</string>
     <string name="war_score_desc">Player %1$d, points: %2$d</string>
     <string name="war_score_turn_desc">Player %1$d, points: %2$d, their turn now</string>
     <string name="war_turn_tie_break">Tie-break: player %1$d moves</string>
