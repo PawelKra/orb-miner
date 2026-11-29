@@ -131,7 +131,9 @@ fun GlowTextButton(
 
 /**
  * Compact translucent pill with an icon and a tabular-number value. With [onClick] it is a button;
- * a disabled button is drawn dimmed.
+ * a disabled button is drawn dimmed. The pill is lower than the 48 dp minimum touch target, and
+ * Compose widens the touch area of such a clickable at the input layer (ViewConfiguration's minimum
+ * touch target size), so the pill keeps the size of the other pills without a taller layout box.
  */
 @Composable
 fun StatPill(

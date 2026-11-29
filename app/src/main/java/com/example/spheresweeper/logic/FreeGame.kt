@@ -8,8 +8,15 @@ import kotlin.random.Random
  * layout and the mines, the room count passed to [BoardLayout.generate] ([rooms], which may be 0 after
  * failed draws with the size's rooms), whether the board has walls ([walls]) and the share of the land
  * that holds a mine ([mineDensity]: the size's [BoardSize.mineDensity] for a single-player game,
- * [FreeGame.MATCH_MINE_DENSITY] for a match). [FreeGame.build] turns the same spec into the same board.
+ * [FreeGame.MATCH_MINE_DENSITY] for a match) and the version of the mine placement ([generator]).
+ * [FreeGame.build] turns the same spec into the same board.
  * Without walls the board has no rooms either, since rooms are separated by walls.
+ *
+ * [generator] picks how [NoGuessGenerator.generate] places the mines: [GENERATOR_ORIGINAL] the way of
+ * the versions before it existed, [GENERATOR_REGION_REPAIRS] with its `regionRepairs`. A seed stored
+ * before the field existed carries no version and means [GENERATOR_ORIGINAL], the default here, so it
+ * still rebuilds its board; [FreeGame.draw] gives new games [CURRENT_GENERATOR]. On a board without
+ * rooms both versions place the same mines.
  */
 data class FreeGameSpec(
     val size: BoardSize,
@@ -17,11 +24,24 @@ data class FreeGameSpec(
     val rooms: Int,
     val walls: Boolean,
     val mineDensity: Double = size.mineDensity,
+    val generator: Int = GENERATOR_ORIGINAL,
 ) {
     init {
         require(rooms >= 0) { "negative room count $rooms" }
         require(walls || rooms == 0) { "a board without walls has no rooms, got $rooms" }
         require(mineDensity > 0.0 && mineDensity < 1.0) { "mine density $mineDensity outside 0..1" }
+        require(generator in GENERATOR_ORIGINAL..CURRENT_GENERATOR) { "unknown generator version $generator" }
+    }
+
+    companion object {
+        /** Mines placed as before [generator] existed; repairs move mines anywhere on the board. */
+        const val GENERATOR_ORIGINAL = 1
+
+        /** Mines placed with `regionRepairs` of [NoGuessGenerator.generate]: moved mines stay in their room. */
+        const val GENERATOR_REGION_REPAIRS = 2
+
+        /** Version [FreeGame.draw] gives new games. */
+        const val CURRENT_GENERATOR = GENERATOR_REGION_REPAIRS
     }
 }
 
@@ -64,13 +84,19 @@ object FreeGame {
      * rooms places them without it: there a line cell stands at a passage, and a row without mines tells
      * the player that the way into the next room is clear.
      *
+     * The mines are placed with `regionRepairs` when [FreeGameSpec.generator] is
+     * [FreeGameSpec.GENERATOR_REGION_REPAIRS] or later.
+     *
      * The returned board can already be [GameStatus.WON] when the start reveals every safe cell; [draw]
      * never hands out such a game.
      *
+     * [cancelled] goes to [NoGuessGenerator.generate], which asks it while it places the mines.
+     *
      * @throws IllegalStateException or [IllegalArgumentException] when a generator fails on this seed;
      *   [draw] then tries another one.
+     * @throws CancellationException when [cancelled] returns true.
      */
-    fun build(spec: FreeGameSpec, geometry: SphereGeometry): PreparedFreeGame {
+    fun build(spec: FreeGameSpec, geometry: SphereGeometry, cancelled: () -> Boolean = { false }): PreparedFreeGame {
         val size = spec.size
         require(geometry.frequency == size.frequency) {
             "$size needs frequency ${size.frequency}, got ${geometry.frequency}"
@@ -83,6 +109,7 @@ object FreeGame {
         val mines = minesOnLand(spec.mineDensity, drawn, size.locks)
         val generated = NoGuessGenerator.generate(
             drawn, mines, random, size.locks, forbidEmptyLines = spec.rooms == 0,
+            regionRepairs = spec.generator >= FreeGameSpec.GENERATOR_REGION_REPAIRS, cancelled = cancelled,
         )
         val board = MinesweeperBoard(
             drawn.scopes, mines, lives = size.lives,
@@ -112,12 +139,18 @@ object FreeGame {
      * last error on.
      *
      * The returned game is always [GameStatus.PLAYING] with at most [maxOceanCells] ocean cells, so it
-     * can start a [MatchEngine]. Its [PreparedFreeGame.spec] holds the seed, the room count and the
-     * mine density of the attempt that succeeded, so [build] gives back the same game.
+     * can start a [MatchEngine]. Its [PreparedFreeGame.spec] holds the seed, the room count, the mine
+     * density and the generator version ([FreeGameSpec.CURRENT_GENERATOR]) of the attempt that
+     * succeeded, so [build] gives back the same game.
+     *
+     * [cancelled] is asked before every attempt and passed to [build]. Once it returns true the draw
+     * stops with a [CancellationException], without trying further seeds; asking it takes nothing from
+     * [seeds].
      *
      * @throws IllegalStateException or [IllegalArgumentException] with the error of the last attempt
      *   when every attempt fails; a board that is not in play or has too much ocean fails with
      *   [IllegalStateException].
+     * @throws CancellationException when [cancelled] returns true.
      */
     fun draw(
         geometry: SphereGeometry,
@@ -125,7 +158,9 @@ object FreeGame {
         walls: Boolean,
         seeds: Random = Random.Default,
         mineDensity: Double = size.mineDensity,
-    ): PreparedFreeGame = draw(geometry, size, walls, seeds, mineDensity, ::build)
+        cancelled: () -> Boolean = { false },
+    ): PreparedFreeGame =
+        draw(geometry, size, walls, seeds, mineDensity, cancelled) { spec, g -> build(spec, g, cancelled) }
 
     /** [draw] with [builder] in place of [build], so tests can make attempts fail. */
     internal fun draw(
@@ -134,12 +169,14 @@ object FreeGame {
         walls: Boolean,
         seeds: Random,
         mineDensity: Double = size.mineDensity,
+        cancelled: () -> Boolean = { false },
         builder: (FreeGameSpec, SphereGeometry) -> PreparedFreeGame,
     ): PreparedFreeGame {
         var failure: RuntimeException? = null
         for (attempt in 0 until 2 * ATTEMPTS) {
+            if (cancelled()) throw CancellationException("free game draw cancelled after $attempt attempts")
             val rooms = if (walls && attempt < ATTEMPTS) size.rooms else 0
-            val spec = FreeGameSpec(size, seeds.nextLong(), rooms, walls, mineDensity)
+            val spec = FreeGameSpec(size, seeds.nextLong(), rooms, walls, mineDensity, FreeGameSpec.CURRENT_GENERATOR)
             try {
                 val game = builder(spec, geometry)
                 check(game.board.status == GameStatus.PLAYING) {

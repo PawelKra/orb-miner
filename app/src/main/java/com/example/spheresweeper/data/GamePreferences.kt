@@ -14,6 +14,10 @@ class GamePreferences(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    init {
+        syncBestTimes()
+    }
+
     var flagByLongPress: Boolean
         get() = prefs.getBoolean(KEY_FLAG_BY_LONG_PRESS, false)
         set(value) = prefs.edit { putBoolean(KEY_FLAG_BY_LONG_PRESS, value) }
@@ -69,6 +73,20 @@ class GamePreferences(context: Context) {
         get() = GameStats.parse(prefs.getString(KEY_GAME_STATS, null))
         set(value) = prefs.edit { putString(KEY_GAME_STATS, value.serialize()) }
 
+    /**
+     * Game in progress in the text form of [com.example.spheresweeper.logic.GameSnapshot.serialize], or
+     * null when none is stored. It lets a game survive the end of the app's process; it is no result or
+     * setting, so [snapshot] and [apply] leave it out of the backup file.
+     */
+    var savedGame: String?
+        get() = prefs.getString(KEY_SAVED_GAME, null)
+        set(value) = prefs.edit { if (value == null) remove(KEY_SAVED_GAME) else putString(KEY_SAVED_GAME, value) }
+
+    /** Removes the stored game in progress; writes nothing when none is stored. */
+    fun clearSavedGame() {
+        if (prefs.contains(KEY_SAVED_GAME)) prefs.edit { remove(KEY_SAVED_GAME) }
+    }
+
     /** Best time in milliseconds for [size], or null when the board was never won. */
     fun bestTimeMillis(size: BoardSize): Long? {
         val value = prefs.getLong(bestKey(size), NO_TIME)
@@ -106,6 +124,8 @@ class GamePreferences(context: Context) {
     /**
      * Stores every field [backup] carries, in one edit, overwriting the stored value; fields it does not
      * carry stay as they are. Best times are written as given, so merge them first ([SaveBackup.merge]).
+     * The per-size best times and those of the statistics are then brought together ([syncBestTimes]),
+     * so the menu and the statistics show the same records right after an import.
      */
     fun apply(backup: SaveBackup) {
         prefs.edit {
@@ -121,6 +141,29 @@ class GamePreferences(context: Context) {
             backup.matchSize?.let { putString(KEY_MATCH_SIZE, it.name) }
             backup.matchMovesPerTurn?.let { putInt(KEY_MATCH_MOVES, it) }
             backup.matchMode?.let { putString(KEY_MATCH_MODE, it.name) }
+        }
+        syncBestTimes()
+    }
+
+    /**
+     * Brings the per-size best times and the best times of [gameStats] to the same records
+     * ([GameStats.bestTimesMergedWith]): each size keeps the shorter of the two, so no record is lost.
+     * Wins from before the statistics existed are only in the per-size best times, and so are free wins
+     * the statistics could not record. Writes only what differs, in one edit, and nothing when both
+     * already agree, so running it at every start is safe. Statistics text this version cannot read is
+     * left as it is.
+     */
+    private fun syncBestTimes() {
+        val stats = GameStats.parse(prefs.getString(KEY_GAME_STATS, null))
+        val stored = loadBestTimes()
+        val merged = stats.bestTimesMergedWith(stored)
+        val lowered = stats.withBestTimesAtMost(merged)
+        if (merged == stored && lowered === stats) return
+        prefs.edit {
+            for ((size, millis) in merged) {
+                if (stored[size] != millis) putLong(bestKey(size), millis)
+            }
+            if (lowered !== stats) putString(KEY_GAME_STATS, lowered.serialize())
         }
     }
 
@@ -138,6 +181,7 @@ class GamePreferences(context: Context) {
         const val KEY_MATCH_MODE = "match_mode"
         const val KEY_RANDOM_WALLS = "random_walls"
         const val KEY_GAME_STATS = "game_stats"
+        const val KEY_SAVED_GAME = "saved_game"
         const val NO_TIME = -1L
     }
 }

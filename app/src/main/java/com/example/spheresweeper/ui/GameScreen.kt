@@ -140,10 +140,13 @@ fun GameScreen(vm: GameViewModel) {
             )
         } else {
             Text(
-                text = stringResource(R.string.loading),
+                text = stringResource(if (vm.loadFailed) R.string.loading_failed else R.string.loading),
                 style = MaterialTheme.typography.titleMedium,
                 color = colors.textSecondary,
-                modifier = Modifier.align(Alignment.Center),
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = HINT_HORIZONTAL_PADDING),
             )
         }
 
@@ -220,19 +223,26 @@ fun GameScreen(vm: GameViewModel) {
         }
 
         // Show the result card shortly after the game ends so the explosion or confetti is visible first.
-        var showResult by remember(vm.gameId) { mutableStateOf(false) }
-        LaunchedEffect(vm.gameId, status, finished) {
-            if (finished) {
+        // The card shows [GameViewModel.gameResult], taken by the view model when the game ended, so
+        // neither "Next level", which switches the config before the next board is ready, nor a rotation
+        // puts the next game's values on it. [shownResult] outlives the game, so the card fades out with
+        // what it showed.
+        val result = vm.gameResult
+        var cardDue by remember(vm.gameId) { mutableStateOf(false) }
+        var shownResult by remember { mutableStateOf<GameResult?>(null) }
+        LaunchedEffect(vm.gameId, status, finished, result) {
+            if (finished && result != null) {
                 delay(if (status == GameStatus.LOST) 900L else 600L)
-                showResult = true
+                shownResult = result
+                cardDue = true
             } else {
-                showResult = false
+                cardDue = false
             }
         }
 
         // In landscape the card sits in the free strip right of the ball instead of covering it.
         AnimatedVisibility(
-            visible = showResult && finished,
+            visible = cardDue && finished && result != null,
             modifier = Modifier
                 .align(if (landscape) Alignment.BottomEnd else Alignment.BottomCenter)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
@@ -240,37 +250,38 @@ fun GameScreen(vm: GameViewModel) {
             enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
             exit = fadeOut(),
         ) {
-            when (config) {
-                is GameConfig.Free -> ResultCard(
-                    won = status == GameStatus.WON,
-                    timeMillis = vm.finalTimeMillis,
-                    newBest = vm.isNewBest,
-                    bestMillis = vm.bestTimes[config.size],
+            when (val shown = shownResult) {
+                is GameResult.Free -> ResultCard(
+                    won = shown.won,
+                    timeMillis = shown.timeMillis,
+                    newBest = shown.newBest,
+                    bestMillis = shown.bestMillis,
                     compact = landscape,
                     onPlayAgain = { vm.restart() },
                     onMenu = { vm.backToMenu() },
                 )
-                is GameConfig.Level -> LevelResultCard(
-                    level = config.spec,
-                    won = status == GameStatus.WON,
-                    record = vm.lastRecord,
-                    timeMillis = vm.finalTimeMillis,
-                    hasNext = vm.nextLevel != null,
+                is GameResult.Level -> LevelResultCard(
+                    level = shown.level,
+                    won = shown.won,
+                    record = shown.record,
+                    timeMillis = shown.timeMillis,
+                    hasNext = shown.hasNext,
                     compact = landscape,
                     onNext = { vm.startNextLevel() },
                     onPlayAgain = { vm.restart() },
                     onMap = { vm.exitGame() },
                 )
-                is GameConfig.Match -> MatchResultCard(
-                    mode = config.mode,
-                    leader = vm.matchLeader,
-                    firstScore = vm.matchScore(0),
-                    secondScore = vm.matchScore(1),
-                    unownedMines = vm.matchUnownedMines,
+                is GameResult.Match -> MatchResultCard(
+                    mode = shown.mode,
+                    leader = shown.leader,
+                    firstScore = shown.firstScore,
+                    secondScore = shown.secondScore,
+                    unownedMines = shown.unownedMines,
                     compact = landscape,
                     onPlayAgain = { vm.restart() },
                     onMenu = { vm.backToMenu() },
                 )
+                null -> Unit
             }
         }
 

@@ -49,9 +49,11 @@ import kotlin.math.roundToInt
  * section with one card per branch (the trunk is a card of its own). Only sizes and branches with at
  * least one finished game get a card; a section without any shows a short note, and with no games at
  * all the screen shows a single empty-state panel. Back, including the system back, calls [onBack].
+ * A free size's best time also counts [bestTimes], the per-size records the menu shows, so both
+ * screens show the same record ([GameStats.bestTimesMergedWith]).
  */
 @Composable
-fun StatsScreen(stats: GameStats, onBack: () -> Unit) {
+fun StatsScreen(stats: GameStats, bestTimes: Map<BoardSize, Long>, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
 
     Box(Modifier.fillMaxSize()) {
@@ -78,7 +80,7 @@ fun StatsScreen(stats: GameStats, onBack: () -> Unit) {
                     if (stats.isEmpty) {
                         EmptyPanel()
                     } else {
-                        FreeSection(stats)
+                        FreeSection(stats, bestTimes)
                         Spacer(Modifier.height(20.dp))
                         CampaignSection(stats)
                     }
@@ -145,9 +147,10 @@ private fun EmptyPanel() {
 }
 
 @Composable
-private fun ColumnScope.FreeSection(stats: GameStats) {
+private fun ColumnScope.FreeSection(stats: GameStats, bestTimes: Map<BoardSize, Long>) {
     SectionTitle(stringResource(R.string.menu_free_play))
     val colors = themeColors
+    val best = stats.bestTimesMergedWith(bestTimes)
     val sizes = BoardSize.values()
     val played = sizes.indices.filter { stats.totals(sizes[it]).played > 0 }
     if (played.isEmpty()) SectionEmptyNote()
@@ -157,6 +160,7 @@ private fun ColumnScope.FreeSection(stats: GameStats) {
             name = stringResource(boardNameRes(size)),
             accent = boardAccent(index, sizes.size, colors),
             totals = stats.totals(size),
+            bestTimeMillis = best[size],
         )
         Spacer(Modifier.height(10.dp))
     }
@@ -173,6 +177,7 @@ private fun ColumnScope.CampaignSection(stats: GameStats) {
             name = stringResource(branchNameRes(branch)),
             accent = branchAccent(branch, colors),
             totals = stats.totals(branch),
+            bestTimeMillis = stats.totals(branch).bestTimeMillis,
         )
         Spacer(Modifier.height(10.dp))
     }
@@ -206,11 +211,11 @@ private fun SectionEmptyNote() {
 /**
  * Totals of one board size or branch, sized for a phone width: the name with games and wins and the
  * win rate on the right, then best time, average winning time, current and best streak in a
- * two-by-two grid. [accent] tints the card the way the menu tints its board cards; the text stays in
- * the theme's text colours.
+ * two-by-two grid. [bestTimeMillis] is the best time to show, null for none. [accent] tints the card
+ * the way the menu tints its board cards; the text stays in the theme's text colours.
  */
 @Composable
-private fun TotalsCard(name: String, accent: Color, totals: StatsTotals) {
+private fun TotalsCard(name: String, accent: Color, totals: StatsTotals, bestTimeMillis: Long?) {
     val shape = RoundedCornerShape(18.dp)
     val colors = themeColors
     val none = stringResource(R.string.stats_no_value)
@@ -243,7 +248,7 @@ private fun TotalsCard(name: String, accent: Color, totals: StatsTotals) {
         }
         Spacer(Modifier.height(10.dp))
         StatRow(
-            R.string.best_label, totals.bestTimeMillis?.let { formatDuration(it) } ?: none,
+            R.string.best_label, bestTimeMillis?.let { formatDuration(it) } ?: none,
             R.string.stats_average, totals.averageWinMillis?.let { formatDuration(it) } ?: none,
         )
         Spacer(Modifier.height(8.dp))

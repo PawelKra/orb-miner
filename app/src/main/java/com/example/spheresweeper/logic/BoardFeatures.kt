@@ -28,7 +28,7 @@ enum class BoardFeature {
     ISLANDS,
 }
 
-/** Which [BoardFeature]s a board has, and the text form of a set of them for storage. */
+/** Which [BoardFeature]s a board has. */
 object BoardFeatures {
 
     /** Features of the board made of [layout] and [board], in [BoardFeature] order. */
@@ -48,20 +48,4 @@ object BoardFeatures {
         }
         return result
     }
-
-    /** [features] as their names in [BoardFeature] order, separated by commas; empty for no features. */
-    fun serialize(features: Set<BoardFeature>): String =
-        BoardFeature.values().filter { it in features }.joinToString(SEPARATOR) { it.name }
-
-    /**
-     * Reads the form of [serialize]. Unknown names, blanks and repeats are skipped, so text written by
-     * a newer version with more features still reads. Null reads as no features.
-     */
-    fun parse(text: String?): Set<BoardFeature> {
-        if (text.isNullOrBlank()) return emptySet()
-        val names = text.split(SEPARATOR).map { it.trim() }.toSet()
-        return BoardFeature.values().filterTo(LinkedHashSet()) { it.name in names }
-    }
-
-    private const val SEPARATOR = ","
 }

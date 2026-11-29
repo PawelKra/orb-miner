@@ -16,12 +16,22 @@ sealed class GameMode {
     /**
      * A free game of [size]. [seed] is the seed the board was built from, [rooms] the room count the
      * board was built with (0 for an open board) and [walls] whether walls were on. As in
-     * [FreeGameSpec], a board without walls has no rooms.
+     * [FreeGameSpec], a board without walls has no rooms. [generator] is [FreeGameSpec.generator];
+     * games stored without it were built with [FreeGameSpec.GENERATOR_ORIGINAL].
      */
-    data class Free(val size: BoardSize, val seed: Long, val rooms: Int, val walls: Boolean) : GameMode() {
+    data class Free(
+        val size: BoardSize,
+        val seed: Long,
+        val rooms: Int,
+        val walls: Boolean,
+        val generator: Int = FreeGameSpec.GENERATOR_ORIGINAL,
+    ) : GameMode() {
         init {
             require(rooms >= 0) { "negative room count $rooms" }
             require(walls || rooms == 0) { "a board without walls has no rooms, got $rooms" }
+            require(generator in FreeGameSpec.GENERATOR_ORIGINAL..FreeGameSpec.CURRENT_GENERATOR) {
+                "unknown generator version $generator"
+            }
         }
 
         override val key: StatsKey get() = StatsKey.FreeSize(size)
@@ -123,6 +133,8 @@ data class StatsTotals(
  *   the first win), sum of winning times, current streak and best streak;
  * - games, oldest first: `G,<finishedAt>,<won 1/0>,<timeMillis>,<livesLost>,<hintsUsed>`, followed by
  *   `F,<BoardSize>,<seed>,<rooms>,<walls 1/0>` for a free game or `L,<level id>` for a campaign level.
+ *   A free game built with another [GameMode.Free.generator] than [FreeGameSpec.GENERATOR_ORIGINAL]
+ *   has that version as one more field, `F,<BoardSize>,<seed>,<rooms>,<walls 1/0>,<generator>`.
  */
 class GameStats private constructor(
     val history: List<GameRecord>,
@@ -166,6 +178,27 @@ class GameStats private constructor(
         return if (changed) GameStats(history, updated) else this
     }
 
+    /**
+     * Best time per free-game size over both places a record is kept: the best times of these
+     * statistics and [bestTimes], the per-size records the menu shows (wins from before the statistics
+     * existed are only there). Where both have a time the shorter one counts; a time that is not
+     * positive is no record and is left out. A size without any record has no entry.
+     *
+     * Together with [withBestTimesAtMost] this brings both places to the same records:
+     * `merged = stats.bestTimesMergedWith(bestTimes)`, then `stats.withBestTimesAtMost(merged)` and
+     * `merged` as the menu's best times. Doing it again changes nothing.
+     */
+    fun bestTimesMergedWith(bestTimes: Map<BoardSize, Long>): Map<BoardSize, Long> {
+        val result = HashMap<BoardSize, Long>()
+        for (size in BoardSize.values()) {
+            val own = totals(size).bestTimeMillis?.takeIf { it > 0L }
+            val other = bestTimes[size]?.takeIf { it > 0L }
+            val best = if (own != null && other != null) minOf(own, other) else own ?: other
+            if (best != null) result[size] = best
+        }
+        return result
+    }
+
     fun serialize(): String {
         val entries = ArrayList<String>(1 + totalsByKey.size + history.size)
         entries.add(fields(VERSION_TAG, VERSION))
@@ -179,11 +212,7 @@ class GameStats private constructor(
         }
         for (game in history) {
             val head = listOf(GAME_TAG, game.finishedAt, flag(game.won), game.timeMillis, game.livesLost, game.hintsUsed)
-            val tail = when (val mode = game.mode) {
-                is GameMode.Free -> listOf(FREE_TAG, mode.size.name, mode.seed, mode.rooms, flag(mode.walls))
-                is GameMode.Level -> listOf(LEVEL_TAG, mode.levelId)
-            }
-            entries.add((head + tail).joinToString(FIELD_SEPARATOR))
+            entries.add((head + modeFields(game.mode)).joinToString(FIELD_SEPARATOR))
         }
         return entries.joinToString(ENTRY_SEPARATOR)
     }
@@ -276,23 +305,53 @@ class GameStats private constructor(
             val lives = fields[4].toIntOrNull() ?: return null
             val hints = fields[5].toIntOrNull() ?: return null
             if (finishedAt < 0L || time < 0L || lives < 0 || hints < 0) return null
-            val mode = when (fields[6]) {
+            val mode = parseMode(fields.subList(6, fields.size)) ?: return null
+            return GameRecord(finishedAt, mode, won, time, lives, hints)
+        }
+
+        /**
+         * [mode] as the fields [serialize] writes for it: `F,<BoardSize>,<seed>,<rooms>,<walls 1/0>` for a
+         * free game, followed by `<generator>` unless it is [FreeGameSpec.GENERATOR_ORIGINAL], `L,<level id>`
+         * for a campaign level. [GameSnapshot] stores its board the same way.
+         */
+        internal fun modeFields(mode: GameMode): List<Any> = when (mode) {
+            is GameMode.Free -> {
+                val head = listOf(FREE_TAG, mode.size.name, mode.seed, mode.rooms, flag(mode.walls))
+                // The original generator writes no version field, so such games read as before it existed.
+                if (mode.generator == FreeGameSpec.GENERATOR_ORIGINAL) head else head + mode.generator
+            }
+            is GameMode.Level -> listOf(LEVEL_TAG, mode.levelId)
+        }
+
+        /**
+         * Reads the fields of [modeFields], trimmed, exactly as many as it writes. Null for an unknown tag,
+         * board size or level id, a field that is not a number, a negative room count or rooms without
+         * walls, or an unknown generator version. A free game without the version field gets
+         * [FreeGameSpec.GENERATOR_ORIGINAL]. Never throws.
+         */
+        internal fun parseMode(fields: List<String>): GameMode? {
+            return when (fields.firstOrNull()) {
                 FREE_TAG -> {
-                    if (fields.size != 11) return null
-                    val size = sizeNamed(fields[7]) ?: return null
-                    val seed = fields[8].toLongOrNull() ?: return null
-                    val rooms = fields[9].toIntOrNull() ?: return null
-                    val walls = parseFlag(fields[10]) ?: return null
+                    if (fields.size != 5 && fields.size != 6) return null
+                    val size = sizeNamed(fields[1]) ?: return null
+                    val seed = fields[2].toLongOrNull() ?: return null
+                    val rooms = fields[3].toIntOrNull() ?: return null
+                    val walls = parseFlag(fields[4]) ?: return null
                     if (rooms < 0 || (!walls && rooms > 0)) return null
-                    GameMode.Free(size, seed, rooms, walls)
+                    val generator = if (fields.size == 6) {
+                        fields[5].toIntOrNull() ?: return null
+                    } else {
+                        FreeGameSpec.GENERATOR_ORIGINAL
+                    }
+                    if (generator !in FreeGameSpec.GENERATOR_ORIGINAL..FreeGameSpec.CURRENT_GENERATOR) return null
+                    GameMode.Free(size, seed, rooms, walls, generator)
                 }
                 LEVEL_TAG -> {
-                    if (fields.size != 8 || Campaign.byId(fields[7]) == null) return null
-                    GameMode.Level(fields[7])
+                    if (fields.size != 2 || Campaign.byId(fields[1]) == null) return null
+                    GameMode.Level(fields[1])
                 }
-                else -> return null
+                else -> null
             }
-            return GameRecord(finishedAt, mode, won, time, lives, hints)
         }
 
         private fun sizeNamed(name: String): BoardSize? = BoardSize.values().firstOrNull { it.name == name }
