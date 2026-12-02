@@ -781,11 +781,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Best time of the free games of [size] on boards of [hardness] with ([walls] true) or without
-     * walls, of the "Esencja" mode when [essence]; null before the first unassisted win
-     * ([GameRecord.unassisted]). [walls] defaults to the setting new free games are drawn with. Each
-     * mode, hardness and walls has a row of its own in the statistics, so the records never mix; the
-     * per-size [bestTimes] of every board count only in the statistics screen. Reading it subscribes the
-     * caller to their changes.
+     * walls, of the "Esencja" mode when [essence]; null before the first won game with a time
+     * ([GameRecord.timeMillis]), with a hint or a lost life or not. [walls] defaults to the setting new
+     * free games are drawn with. Each mode, hardness and walls has a row of its own in the statistics,
+     * so the records never mix. The per-size [bestTimes] of every board count only in the statistics
+     * screen. Reading it subscribes the caller to their changes.
      */
     fun bestTimeMillis(size: BoardSize, essence: Boolean, hardness: Int = 0, walls: Boolean = randomWalls): Long? =
         stats.freeTotals(size, essence, hardness, walls).bestTimeMillis
@@ -2495,10 +2495,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         // A game the player made no move in (the autopilot finished it) has no time of the player's own:
         // it never sets a best time.
         val timed = playerMoved
-        // Only a win without a hint and without a lost life sets a best time ([GameRecord.unassisted]);
-        // other wins still count as wins and in the streaks.
-        val unassisted = (config.hints - hintsLeft) <= 0 && (board?.detonatedCount ?: 0) == 0
-        val recordWin = won && timed && unassisted
+        // Every won game with a time can set a best time, with a hint or a lost life or not, the same
+        // rule the statistics rows count their times by. Campaign stars keep their own rules
+        // ([recordLevel]).
+        val recordWin = won && timed
         when (val current = config) {
             is GameConfig.Free -> if (recordWin) {
                 // Each mode, hardness and walls keeps its records in a statistics row of its own;

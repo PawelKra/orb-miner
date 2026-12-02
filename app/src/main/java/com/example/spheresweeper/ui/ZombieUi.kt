@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,11 +36,18 @@ import androidx.compose.ui.unit.dp
 import com.example.spheresweeper.R
 import com.example.spheresweeper.logic.BoardSize
 import com.example.spheresweeper.logic.ZombieProgress
+import com.example.spheresweeper.ui.theme.LocalGameTheme
 import com.example.spheresweeper.ui.theme.themeColors
 import kotlin.math.ceil
 
-/** Horde colour on the screens, the same green the ball mixes into eaten cells (SphereRenderer). */
-private val HordeGreen = Color(0xFF6BAD40)
+/**
+ * Horde colour on the screens: the theme's green that the ball mixes into eaten cells and fills the arrow
+ * to the horde with ([com.example.spheresweeper.ui.theme.SpherePalette.horde]), darker on light themes.
+ */
+private val hordeGreen: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalGameTheme.current.sphere.horde.let { Color(it.r, it.g, it.b) }
 
 /** Seconds of advantage that fill the whole bar of [ZombieAdvantageBar]. */
 private const val ZOMBIE_BAR_FULL_SECONDS = 60f
@@ -60,6 +68,7 @@ internal fun ColumnScope.ZombieSection(vm: GameViewModel) {
     SectionTitle(stringResource(R.string.zombie_section))
     val shape = RoundedCornerShape(18.dp)
     val colors = themeColors
+    val horde = hordeGreen
     val selected = vm.zombieSize
     val progress = vm.zombieProgress
     Column(
@@ -67,7 +76,7 @@ internal fun ColumnScope.ZombieSection(vm: GameViewModel) {
             .fillMaxWidth()
             .clip(shape)
             .background(colors.panel.copy(alpha = CARD_PANEL_ALPHA))
-            .background(Brush.horizontalGradient(listOf(HordeGreen.copy(alpha = 0.16f), HordeGreen.copy(alpha = 0f))))
+            .background(Brush.horizontalGradient(listOf(horde.copy(alpha = 0.16f), horde.copy(alpha = 0f))))
             .border(1.dp, colors.panelBorder.copy(alpha = 0.7f), shape)
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
@@ -154,7 +163,7 @@ internal fun ZombieAdvantageBar(vm: GameViewModel, modifier: Modifier = Modifier
     val stalled = seconds.isInfinite()
     val whole = if (stalled) 0 else ceil(seconds.toDouble()).toInt()
     val fraction = if (stalled) 1f else (seconds / ZOMBIE_BAR_FULL_SECONDS).coerceIn(0f, 1f)
-    val fillColor = lerp(colors.danger, HordeGreen, fraction)
+    val fillColor = lerp(colors.danger, hordeGreen, fraction)
     val description = if (stalled) {
         stringResource(R.string.zombie_stalled_desc, level)
     } else {

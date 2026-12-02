@@ -2,13 +2,12 @@ package com.example.spheresweeper.logic
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Rows of boards with and without walls, best times of unassisted wins only, and games left after the
- * first move counted as lost.
+ * Rows of boards with and without walls, best times of every timed win, and games left after the first
+ * move counted as lost.
  */
 class StatsRulesTest {
 
@@ -68,7 +67,7 @@ class StatsRulesTest {
         )
         val text = stats.serialize()
         assertTrue(text, text.contains(";T,FW,SMALL,0,1,1,1,30000,30000,1,1;"))
-        assertTrue(text, text.contains(";T,FW,SMALL,0,0,1,1,-,0,1,1,1;"))
+        assertTrue(text, text.contains(";T,FW,SMALL,0,0,1,1,20000,20000,1,1;"))
         assertTrue(text, text.contains(";T,FW,MEDIUM,2,1,1,1,80000,80000,1,1;"))
         assertTrue(text, text.contains(";T,EW,LARGE,0,0,1,0,-,0,0,0;"))
         assertTrue(text, text.contains(";T,EW,LARGE,3,1,1,1,70000,70000,1,1;"))
@@ -126,7 +125,11 @@ class StatsRulesTest {
     @Test
     fun statisticsOf080GetRowsOfWallsWithoutLosingAGame() {
         val stats = GameStats.parse(text080)
-        assertEquals("nothing is written before the next game", text080, stats.serialize())
+        assertEquals(
+            "nothing but the marker of the time rule is written before the next game",
+            text080.replaceFirst("V,1;", "V,1;R,1;"),
+            stats.serialize(),
+        )
         // The rows of every board stay as they were.
         assertEquals(StatsTotals(4, 3, 40_000L, 150_000L, 1, 2), stats.totals(BoardSize.SMALL))
         assertEquals(StatsTotals(40, 30, 300_000L, 12_000_000L, 5, 9), stats.totals(BoardSize.MEDIUM))
@@ -136,12 +139,9 @@ class StatsRulesTest {
         assertEquals(49L, stats.gamesPlayed)
 
         // SMALL: every game is in the history, so both rows of walls are counted from it; the wins with
-        // a hint or a lost life count as wins, but not for the times.
+        // a hint or a lost life count for the times like any other win.
         assertEquals(StatsTotals(2, 1, 50_000L, 50_000L, 0, 1), stats.totals(BoardSize.SMALL, walls = true))
-        assertEquals(
-            StatsTotals(2, 2, null, 0L, 2, 2, untimedWins = 2),
-            stats.totals(BoardSize.SMALL, walls = false),
-        )
+        assertEquals(StatsTotals(2, 2, 40_000L, 100_000L, 2, 2), stats.totals(BoardSize.SMALL, walls = false))
         assertEquals(0, stats.earlierGames(BoardSize.SMALL, essence = false))
         assertEquals(
             StatsTotals(1, 1, null, 0L, 1, 1, untimedWins = 1),
@@ -163,7 +163,7 @@ class StatsRulesTest {
         assertEquals(stats.totals(BoardSize.SMALL, walls = false), after.totals(BoardSize.SMALL, walls = false))
         val written = after.serialize()
         assertTrue(written, written.contains(";T,FW,SMALL,0,1,2,1,50000,50000,0,1;"))
-        assertTrue(written, written.contains(";T,FW,SMALL,0,0,2,2,-,0,2,2,2;"))
+        assertTrue(written, written.contains(";T,FW,SMALL,0,0,2,2,40000,100000,2,2;"))
         assertTrue(written, written.contains(";T,FW,MEDIUM,0,1,1,1,350000,350000,1,1;"))
         assertTrue(written, written.contains(";T,FW,MEDIUM,1,1,2,1,90000,90000,1,1;"))
         assertTrue(written, written.contains(";T,EW,LARGE,0,0,1,1,-,0,1,1,1;"))
@@ -217,7 +217,7 @@ class StatsRulesTest {
     // ---------------------------------------------------------------- best times
 
     @Test
-    fun onlyUnassistedWinsSetTheTimesOfTheRowsOfWalls() {
+    fun everyTimedWinSetsTheTimesOfTheRowsOfWalls() {
         val stats = GameStats.EMPTY.addAll(
             listOf(
                 free(BoardSize.SMALL, walls = true, won = true, time = 30_000L),
@@ -230,12 +230,11 @@ class StatsRulesTest {
         assertEquals("every win counts as won", 3, walls.wins)
         assertEquals(3, walls.currentStreak)
         assertEquals(3, walls.bestStreak)
-        assertEquals(2, walls.untimedWins)
-        assertEquals(1, walls.timedWins)
-        assertEquals(30_000L, walls.bestTimeMillis)
-        assertEquals(30_000L, walls.averageWinMillis)
+        assertEquals(0, walls.untimedWins)
+        assertEquals(3, walls.timedWins)
+        assertEquals(10_000L, walls.bestTimeMillis)
+        assertEquals(20_000L, walls.averageWinMillis)
         assertTrue(walls.isConsistent)
-        // The row of every board keeps the rules versions before 0.8.1 count it with.
         assertEquals(10_000L, stats.totals(BoardSize.SMALL).bestTimeMillis)
     }
 
@@ -248,24 +247,26 @@ class StatsRulesTest {
                 free(BoardSize.LARGE, walls = false, won = true, time = 60_000L, essence = true),
             ),
         )
-        assertNull(stats.totals(BoardSize.LARGE, 3, walls = false).bestTimeMillis)
+        assertEquals(40_000L, stats.totals(BoardSize.LARGE, 3, walls = false).bestTimeMillis)
         assertEquals(1, stats.totals(BoardSize.LARGE, 3, walls = false).wins)
-        assertEquals(60_000L, stats.essenceTotals(BoardSize.LARGE, walls = false).bestTimeMillis)
+        assertEquals(50_000L, stats.essenceTotals(BoardSize.LARGE, walls = false).bestTimeMillis)
+        assertEquals(55_000L, stats.essenceTotals(BoardSize.LARGE, walls = false).averageWinMillis)
         assertEquals(2, stats.essenceTotals(BoardSize.LARGE, walls = false).wins)
     }
 
     @Test
-    fun aFrozenWinWithALostLifeOrAHintSetsNoBestTime() {
+    fun aFrozenWinWithALostLifeOrAHintSetsTheBestTime() {
         val assisted = GameStats.EMPTY
             .add(frozen(won = true, time = 5_000L, lives = 1))
             .add(frozen(won = true, time = 4_000L, hints = 1))
         val t = assisted.frozenTotals(BoardSize.SMALL)
         assertEquals(2, t.wins)
         assertEquals(2, t.currentStreak)
-        assertNull(t.bestTimeMillis)
-        assertNull(t.averageWinMillis)
+        assertEquals(4_000L, t.bestTimeMillis)
+        assertEquals(4_500L, t.averageWinMillis)
         val clean = assisted.add(frozen(won = true, time = 9_000L)).frozenTotals(BoardSize.SMALL)
-        assertEquals(9_000L, clean.bestTimeMillis)
+        assertEquals(4_000L, clean.bestTimeMillis)
+        assertEquals(6_000L, clean.averageWinMillis)
         assertEquals(3, clean.wins)
         // The history keeps the real times, and totals counted from it follow the same rule.
         val historyOnly = assisted.serialize().split(";").filter { !it.startsWith("T,") }.joinToString(";")
@@ -273,7 +274,7 @@ class StatsRulesTest {
     }
 
     @Test
-    fun aCampaignWinWithALostLifeOrAHintSetsNoBestTimeOfItsBranch() {
+    fun aCampaignWinWithALostLifeOrAHintSetsTheBestTimeOfItsBranch() {
         val level = GameMode.Level(trunkFirst.id)
         val assisted = GameStats.EMPTY
             .add(GameRecord(1L, level, true, 7_000L, 2, 1))
@@ -283,16 +284,16 @@ class StatsRulesTest {
         assertEquals(3, t.played)
         assertEquals("every win counts as won", 3, t.wins)
         assertEquals(3, t.currentStreak)
-        assertEquals(3, t.untimedWins)
-        assertEquals(0, t.timedWins)
-        assertNull(t.bestTimeMillis)
-        assertNull(t.averageWinMillis)
+        assertEquals(0, t.untimedWins)
+        assertEquals(3, t.timedWins)
+        assertEquals(5_000L, t.bestTimeMillis)
+        assertEquals(6_000L, t.averageWinMillis)
         assertTrue(t.isConsistent)
         val clean = assisted.add(GameRecord(4L, level, true, 9_000L, 0, 0)).totals(Branch.TRUNK)
-        assertEquals(9_000L, clean.bestTimeMillis)
-        assertEquals(9_000L, clean.averageWinMillis)
+        assertEquals(5_000L, clean.bestTimeMillis)
+        assertEquals(6_750L, clean.averageWinMillis)
         assertEquals(4, clean.wins)
-        assertEquals(1, clean.timedWins)
+        assertEquals(4, clean.timedWins)
         assertTrue(clean.isConsistent)
         // The totals survive the text form, and totals counted from the history follow the same rule.
         assertEquals(t, GameStats.parse(assisted.serialize()).totals(Branch.TRUNK))

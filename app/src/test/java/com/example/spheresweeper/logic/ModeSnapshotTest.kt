@@ -46,7 +46,8 @@ class ModeSnapshotTest {
         val parsed = GameStats.parse(old)
         assertEquals(1, parsed.totals(BoardSize.SMALL).played)
         assertEquals(GameMode.Free(BoardSize.SMALL, 3L, 0, false), parsed.history.single().mode)
-        assertEquals(old, parsed.serialize())
+        // Written again, the text only gains the marker of the time rule after the version.
+        assertEquals(old.replaceFirst("V,1;", "V,1;R,1;"), parsed.serialize())
     }
 
     // ---------------------------------------------------------------- snapshots

@@ -25,11 +25,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -38,10 +40,18 @@ import androidx.compose.ui.unit.dp
 import com.example.spheresweeper.R
 import com.example.spheresweeper.logic.BoardSize
 import com.example.spheresweeper.logic.Branch
+import com.example.spheresweeper.logic.Campaign
+import com.example.spheresweeper.logic.GameMode
+import com.example.spheresweeper.logic.GameRecord
 import com.example.spheresweeper.logic.GameStats
+import com.example.spheresweeper.logic.HelpTotals
 import com.example.spheresweeper.logic.StatsTotals
+import com.example.spheresweeper.logic.ZombieProgress
+import com.example.spheresweeper.logic.ZombieRecord
 import com.example.spheresweeper.ui.theme.numberTextStyle
 import com.example.spheresweeper.ui.theme.themeColors
+import java.text.DateFormat
+import java.util.Date
 import kotlin.math.roundToInt
 
 /**
@@ -50,8 +60,10 @@ import kotlin.math.roundToInt
  * board size and sections of the "Esencja" games on hard boards per hardness (each shown only once
  * such a game is finished), a campaign section with
  * one card per branch (the trunk is a card of its own) and a section of frozen puzzles with one card
- * per board size. Only sizes and branches with at least one finished game get a card; a section
- * without any shows a short note, and with no games at all the screen shows a single empty-state
+ * per board size. Then the zombie pursuit ([zombieProgress]), one card per board size with a game,
+ * shown only once such a game is finished, and the last [RECENT_GAMES] finished games, newest first.
+ * Only sizes and branches with at least one finished game get a card; a section without any shows a
+ * short note, and with no games at all, zombie games included, the screen shows a single empty-state
  * panel. Back, including the system back, calls [onBack].
  * A free size has a card for boards with walls and one for boards without, and a card of every board
  * while that one still counts games neither of them does ([GameStats.earlierGames]). The best time of
@@ -59,7 +71,12 @@ import kotlin.math.roundToInt
  * walls ([GameStats.bestTimesMergedWith]).
  */
 @Composable
-fun StatsScreen(stats: GameStats, bestTimes: Map<BoardSize, Long>, onBack: () -> Unit) {
+fun StatsScreen(
+    stats: GameStats,
+    bestTimes: Map<BoardSize, Long>,
+    zombieProgress: ZombieProgress,
+    onBack: () -> Unit,
+) {
     BackHandler(onBack = onBack)
 
     Box(Modifier.fillMaxSize()) {
@@ -83,7 +100,7 @@ fun StatsScreen(stats: GameStats, bestTimes: Map<BoardSize, Long>, onBack: () ->
                         .widthIn(max = 560.dp)
                         .fillMaxWidth(),
                 ) {
-                    if (stats.isEmpty) {
+                    if (stats.isEmpty && zombieProgress.totalPlayed == 0L) {
                         EmptyPanel()
                     } else {
                         FreeSection(stats, bestTimes)
@@ -106,6 +123,8 @@ fun StatsScreen(stats: GameStats, bestTimes: Map<BoardSize, Long>, onBack: () ->
                         CampaignSection(stats)
                         Spacer(Modifier.height(20.dp))
                         FrozenSection(stats)
+                        ZombieSection(zombieProgress)
+                        RecentGamesSection(stats)
                     }
                     Spacer(Modifier.height(16.dp))
                 }
@@ -229,6 +248,7 @@ private fun ColumnScope.SizeCards(
                 accent = accent,
                 totals = totals,
                 bestTimeMillis = totals.bestTimeMillis,
+                help = stats.freeHelp(size, essence, hardness, walls),
             )
             Spacer(Modifier.height(10.dp))
         }
@@ -238,6 +258,7 @@ private fun ColumnScope.SizeCards(
                 accent = accent,
                 totals = stats.freeTotals(size, essence, hardness),
                 bestTimeMillis = allBoardsBest(size),
+                help = stats.freeHelp(size, essence, hardness),
             )
             Spacer(Modifier.height(10.dp))
         }
@@ -256,6 +277,7 @@ private fun ColumnScope.CampaignSection(stats: GameStats) {
             accent = branchAccent(branch, colors),
             totals = stats.totals(branch),
             bestTimeMillis = stats.totals(branch).bestTimeMillis,
+            help = stats.help(branch),
         )
         Spacer(Modifier.height(10.dp))
     }
@@ -290,6 +312,7 @@ private fun ColumnScope.FrozenSection(stats: GameStats) {
                 accent = boardAccent(index, sizes.size, colors),
                 totals = stats.frozenTotals(size, hard),
                 bestTimeMillis = stats.frozenTotals(size, hard).bestTimeMillis,
+                help = stats.frozenHelp(size, hard),
             )
             Spacer(Modifier.height(10.dp))
         }
@@ -322,20 +345,132 @@ private fun SectionEmptyNote() {
 }
 
 /**
- * Totals of one board size or branch, sized for a phone width: the name with games and wins and the
- * win rate on the right, then best time, average winning time, current and best streak in a
- * two-by-two grid. When some wins have no time for the records ([StatsTotals.untimedWins]), a line
- * tells how many of the wins the times are taken over. [bestTimeMillis] is the best time to show, null
- * for none. [accent] tints the card the way the menu tints its board cards; the text stays in the
- * theme's text colours.
+ * Zombie pursuit, one card per board size with a finished pursuit; the section shows only once such a
+ * game is finished. Zombie games never count in the other sections ([ZombieProgress]).
  */
 @Composable
-private fun TotalsCard(name: String, accent: Color, totals: StatsTotals, bestTimeMillis: Long?) {
+private fun ColumnScope.ZombieSection(zombieProgress: ZombieProgress) {
+    val colors = themeColors
+    val sizes = BoardSize.values()
+    val played = sizes.indices.filter { zombieProgress.record(sizes[it]).played > 0 }
+    if (played.isEmpty()) return
+    Spacer(Modifier.height(10.dp))
+    StatsSectionTitle(stringResource(R.string.zombie_section))
+    for (index in played) {
+        val size = sizes[index]
+        ZombieCard(
+            name = stringResource(boardNameRes(size)),
+            accent = boardAccent(index, sizes.size, colors),
+            record = zombieProgress.record(size),
+        )
+        Spacer(Modifier.height(10.dp))
+    }
+}
+
+/**
+ * The last [RECENT_GAMES] finished games ([GameStats.recentGames]), newest first, one compact row each
+ * in a single panel; the section shows only while the history holds a game.
+ */
+@Composable
+private fun ColumnScope.RecentGamesSection(stats: GameStats) {
+    val games = stats.recentGames(RECENT_GAMES)
+    if (games.isEmpty()) return
+    val colors = themeColors
+    Spacer(Modifier.height(10.dp))
+    StatsSectionTitle(stringResource(R.string.stats_recent_section))
+    // Date and time in the device's locale, short style.
+    val dateFormat = remember(LocalConfiguration.current) { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+    StatsCard(accent = colors.primary) {
+        for (i in games.indices) {
+            if (i > 0) {
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(colors.primary.copy(alpha = 0.2f)),
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            RecentGameRow(games[i], dateFormat.format(Date(games[i].finishedAt)))
+        }
+    }
+}
+
+/**
+ * One finished [game]: what was played and [date] on the first line, then the result, the time and
+ * the hints and lives the game took (each only when above 0). Read out as one item by screen readers.
+ */
+@Composable
+private fun RecentGameRow(game: GameRecord, date: String) {
+    val colors = themeColors
+    val time = game.timeMillis?.let { formatDuration(it) } ?: stringResource(R.string.stats_no_value)
+    val details = mutableListOf(
+        stringResource(if (game.won) R.string.stats_result_won else R.string.stats_result_lost),
+        stringResource(R.string.stats_recent_time, time),
+    )
+    if (game.hintsUsed > 0) details.add(stringResource(R.string.stats_recent_hints, game.hintsUsed))
+    if (game.livesLost > 0) details.add(stringResource(R.string.stats_recent_lives, game.livesLost))
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {},
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = gameModeLabel(game.mode),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.textPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(text = date, style = MaterialTheme.typography.bodySmall, color = colors.textMuted)
+        }
+        Text(
+            text = details.joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (game.won) colors.textSecondary else colors.textMuted,
+        )
+    }
+}
+
+/**
+ * What a game was played on: a free game by its board size, walls, hardness (above 0) and the
+ * "Esencja" mode; a campaign level by its branch and place in it, as in "Walls · 7/20"; a frozen puzzle
+ * by its board size and the hard tier.
+ */
+@Composable
+private fun gameModeLabel(mode: GameMode): String = when (mode) {
+    is GameMode.Free -> {
+        val sizeName = stringResource(boardNameRes(mode.size))
+        val parts = mutableListOf(
+            stringResource(if (mode.walls) R.string.stats_with_walls else R.string.stats_without_walls, sizeName),
+        )
+        if (mode.hardness > 0) parts.add(stringResource(hardnessNameRes(mode.hardness)))
+        if (mode.essence) parts.add(stringResource(R.string.stats_essence_section))
+        parts.joinToString(" · ")
+    }
+    is GameMode.Level -> stringResource(
+        R.string.campaign_level_label,
+        stringResource(branchNameRes(mode.level.branch)),
+        mode.level.number,
+        Campaign.levels(mode.level.branch).size,
+    )
+    is GameMode.Frozen -> {
+        val parts = mutableListOf(stringResource(R.string.frozen_title), stringResource(boardNameRes(mode.size)))
+        if (mode.hard) parts.add(stringResource(R.string.frozen_tier_hard))
+        parts.joinToString(" · ")
+    }
+}
+
+/**
+ * Panel of one card of the statistics: [accent] tints it the way the menu tints its board cards; the
+ * text stays in the theme's text colours.
+ */
+@Composable
+private fun StatsCard(accent: Color, content: @Composable ColumnScope.() -> Unit) {
     val shape = RoundedCornerShape(18.dp)
     val colors = themeColors
-    val none = stringResource(R.string.stats_no_value)
-    val percent = ((totals.winRate ?: 0.0) * 100).roundToInt()
-    val rateDescription = stringResource(R.string.stats_win_rate_desc, percent)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -344,30 +479,66 @@ private fun TotalsCard(name: String, accent: Color, totals: StatsTotals, bestTim
             .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.16f), accent.copy(alpha = 0f))))
             .border(1.dp, accent.copy(alpha = 0.45f), shape)
             .padding(horizontal = 16.dp, vertical = 14.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(text = name, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
-                Text(
-                    text = stringResource(R.string.stats_games_wins, totals.played, totals.wins),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                )
-                if (totals.timedWins < totals.wins) {
-                    Text(
-                        text = stringResource(R.string.stats_record_wins, totals.timedWins, totals.wins),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textMuted,
-                    )
-                }
-            }
-            Spacer(Modifier.width(8.dp))
+        content = content,
+    )
+}
+
+/**
+ * Top of a card: [name] with [played] games and [wins] and the win rate on the right; [note], when not
+ * null, as a muted line under the games.
+ */
+@Composable
+private fun CardHeader(name: String, played: Int, wins: Int, note: String? = null) {
+    val colors = themeColors
+    val percent = if (played > 0) (wins.toDouble() / played * 100).roundToInt() else 0
+    val rateDescription = stringResource(R.string.stats_win_rate_desc, percent)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(text = name, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
             Text(
-                text = stringResource(R.string.stats_win_rate, percent),
-                style = numberTextStyle(20f, colors.gold),
-                modifier = Modifier.semantics { contentDescription = rateDescription },
+                text = stringResource(R.string.stats_games_wins, played, wins),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
             )
+            if (note != null) {
+                Text(text = note, style = MaterialTheme.typography.bodySmall, color = colors.textMuted)
+            }
         }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = stringResource(R.string.stats_win_rate, percent),
+            style = numberTextStyle(20f, colors.gold),
+            modifier = Modifier.semantics { contentDescription = rateDescription },
+        )
+    }
+}
+
+/**
+ * Totals of one board size or branch, sized for a phone width: the name with games and wins and the
+ * win rate on the right, then best time, average winning time, current and best streak in a
+ * two-by-two grid. Every won game with a time counts in the times, with a hint or a lost life or not;
+ * when some wins have no time ([StatsTotals.untimedWins], an "Esencja" game the autopilot finished
+ * before the player's first move), a line tells how many of the wins the times are taken over.
+ * [bestTimeMillis] is the best time to show, null for none. [help], once it counts a game, adds a line
+ * of the wins with help and the hints and lives the games took, and a note when it covers only the last
+ * games of [totals] ([HelpTotals.games]). [accent] tints the card the way the menu tints its board
+ * cards; the text stays in the theme's text colours.
+ */
+@Composable
+private fun TotalsCard(name: String, accent: Color, totals: StatsTotals, bestTimeMillis: Long?, help: HelpTotals) {
+    val colors = themeColors
+    val none = stringResource(R.string.stats_no_value)
+    StatsCard(accent) {
+        CardHeader(
+            name = name,
+            played = totals.played,
+            wins = totals.wins,
+            note = if (totals.timedWins < totals.wins) {
+                stringResource(R.string.stats_record_wins, totals.timedWins, totals.wins)
+            } else {
+                null
+            },
+        )
         Spacer(Modifier.height(10.dp))
         StatRow(
             R.string.best_label, bestTimeMillis?.let { formatDuration(it) } ?: none,
@@ -377,6 +548,40 @@ private fun TotalsCard(name: String, accent: Color, totals: StatsTotals, bestTim
         StatRow(
             R.string.stats_streak, totals.currentStreak.toString(),
             R.string.stats_best_streak, totals.bestStreak.toString(),
+        )
+        if (help.games > 0) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.stats_help, help.assistedWins, help.hintsUsed, help.livesLost),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+            )
+            if (help.games < totals.played) {
+                Text(
+                    text = stringResource(R.string.stats_help_recent, help.games, totals.played),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Zombie pursuits of one board size ([record]): the name with games and wins and the win rate on the
+ * right, then the level the next game is played at and the highest level survived. [accent] as in
+ * [TotalsCard].
+ */
+@Composable
+private fun ZombieCard(name: String, accent: Color, record: ZombieRecord) {
+    StatsCard(accent) {
+        CardHeader(name = name, played = record.played, wins = record.wins)
+        Spacer(Modifier.height(10.dp))
+        StatRow(
+            R.string.stats_zombie_next_level,
+            stringResource(R.string.stats_zombie_level_value, record.level, ZombieProgress.MAX_LEVEL),
+            R.string.stats_zombie_best_level,
+            if (record.bestLevel > 0) record.bestLevel.toString() else stringResource(R.string.stats_no_value),
         )
     }
 }
@@ -399,3 +604,6 @@ private fun StatCell(label: String, value: String, modifier: Modifier = Modifier
         Text(text = value, style = numberTextStyle(16f, colors.textPrimary))
     }
 }
+
+/** Games the section of recent games shows. */
+private const val RECENT_GAMES = 20

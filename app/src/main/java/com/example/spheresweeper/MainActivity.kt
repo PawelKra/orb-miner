@@ -86,7 +86,12 @@ class MainActivity : ComponentActivity() {
                             Screen.CAMPAIGN -> CampaignScreen(vm)
                             Screen.GAME -> GameScreen(vm)
                             Screen.HOW_TO -> HowToPlayScreen(vm)
-                            Screen.STATS -> StatsScreen(stats = vm.stats, bestTimes = vm.bestTimes, onBack = { vm.backToMenu() })
+                            Screen.STATS -> StatsScreen(
+                                stats = vm.stats,
+                                bestTimes = vm.bestTimes,
+                                zombieProgress = vm.zombieProgress,
+                                onBack = { vm.backToMenu() },
+                            )
                             Screen.FREE_PLAY -> FreePlayScreen(vm)
                             Screen.FROZEN -> FrozenScreen(vm)
                             Screen.ZOMBIE -> ZombieScreen(vm)

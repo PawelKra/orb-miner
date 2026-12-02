@@ -256,6 +256,7 @@ object GameThemes {
                 // The dark flag of the light covered cells vanishes on the dark player cells.
                 ownedFlag = 0xFFF2C2BC,
                 ownedPole = 0xFFF5F3F8,
+                horde = DARK_HORDE,
             ),
             ui = UiPalette(
                 backgroundTop = Color(0xFF3A3746),
@@ -346,6 +347,19 @@ private val PASTEL_LIGHTING = pastelLighting()
  */
 private val DUSK_LIGHTING = pastelLighting(revealedFlat = 0.82f, revealedSheen = 0f)
 
+/** Horde colour of the dark themes ([SpherePalette.horde]): a sickly green that shows on dark revealed cells. */
+private val DARK_HORDE = Rgb(0.42f, 0.68f, 0.25f)
+
+/**
+ * Horde colour of the light themes ([SpherePalette.horde]): darker and more saturated than [DARK_HORDE]
+ * at about the same hue (CIE L* 53 and chroma 72 against 65 and 63). The renderer mixes 40 % of it into
+ * an eaten cell; on the near-white revealed cells of the light themes that puts the eaten cell 18 to 19
+ * CIE L* units below a revealed one and changes its hue as well. A darker mix would drop the brown and
+ * teal numbers below 3:1 against the eaten cell; at this colour every number keeps 3:1 against the
+ * unshaded eaten cell and about 2.75:1 at the dimmest pastel shade.
+ */
+private val LIGHT_HORDE = Rgb.hex(0xFF3C9006)
+
 /**
  * Ball palette of a pastel theme. The defaults fit a light theme: paper-coloured revealed cells with
  * dark numbers and no digit shadow, light outlines around icons, a soft shadow under the ball and a
@@ -357,6 +371,7 @@ private val DUSK_LIGHTING = pastelLighting(revealedFlat = 0.82f, revealedSheen =
  * [line] lies at an OKLab distance of 0.12 or more from every number colour and the far colour, so a
  * line number never reads as a plain digit; on light revealed cells that takes a deep teal, darker
  * than the numbers, as a lighter teal would sit too close to number 6 or drop below 4.5:1.
+ * [horde] takes the dark green of the light themes ([LIGHT_HORDE]); a dark theme sets [DARK_HORDE].
  */
 private fun pastelSphere(
     covered: List<Long>,
@@ -406,6 +421,7 @@ private fun pastelSphere(
     decalsOverGloss: Boolean = true,
     win: Pair<Long, Long> = 0xFFE8C77A to 0xFF9BC4A0,
     lighting: SphereLighting = PASTEL_LIGHTING,
+    horde: Rgb = LIGHT_HORDE,
 ): SpherePalette = SpherePalette(
     covered = covered.map { Rgb.hex(it) },
     revealed = Rgb.hex(revealed),
@@ -468,6 +484,7 @@ private fun pastelSphere(
     ownedFlag = argb(ownedFlag),
     ownedPole = argb(ownedPole),
     unownedMine = argb(unownedMine),
+    horde = horde,
 )
 
 /**
@@ -633,6 +650,7 @@ private fun spaceSphere(): SpherePalette = SpherePalette(
     ownedPole = argb(0xFFF2F4F8),
     // The dark mine colour nearly vanishes on the dim lost-mine cells; a light grey keeps 3.9:1.
     unownedMine = argb(0xFFC8CCD6),
+    horde = DARK_HORDE,
 )
 
 /** Deep-space screen colours: dark translucent panels and bright neon accents. */

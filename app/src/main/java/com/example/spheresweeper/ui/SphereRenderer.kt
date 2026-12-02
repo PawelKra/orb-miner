@@ -109,6 +109,9 @@ class SphereRenderer(
     private val lighting = palette.lighting
     private val confettiColors = palette.confetti
 
+    /** Colour mixed into the cells the horde has eaten, see [HORDE_TINT_SHARE]. */
+    private val horde = palette.horde
+
     /** Digits and icons on the cells; padlock counts never exceed the cell count. */
     private val decals = CellDecals(palette, typeface, cellCount)
 
@@ -228,7 +231,7 @@ class SphereRenderer(
     /** Fill and outline of the arrow that points to the horde behind the ball; see [drawHordeArrow]. */
     private val hordeArrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = MathUtils.argb(0.95f, HORDE_R, HORDE_G, HORDE_B)
+        color = MathUtils.argb(0.95f, horde.r, horde.g, horde.b)
     }
     private val hordeArrowEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -875,9 +878,9 @@ class SphereRenderer(
                 val tint = if (owner == HORDE_OWNER) HORDE_TINT_SHARE else 0f
                 fillCell(
                     canvas, cell, projR,
-                    MathUtils.lerp(revealedR[cell], HORDE_R, tint) * shade + lift.r + sheen,
-                    MathUtils.lerp(revealedG[cell], HORDE_G, tint) * shade + lift.g + sheen,
-                    MathUtils.lerp(revealedB[cell], HORDE_B, tint) * shade + lift.b + sheen,
+                    MathUtils.lerp(revealedR[cell], horde.r, tint) * shade + lift.r + sheen,
+                    MathUtils.lerp(revealedG[cell], horde.g, tint) * shade + lift.g + sheen,
+                    MathUtils.lerp(revealedB[cell], horde.b, tint) * shade + lift.b + sheen,
                     // An empty revealed cell gets its outline in drawEmptyCellOutlines.
                     border = !isEmptyRevealed(cell, board, layout),
                 )
@@ -1625,10 +1628,10 @@ class SphereRenderer(
         /** [cellOwner] of a cell the horde has eaten; apart from the players and [MatchEngine.NO_OWNER]. */
         private const val HORDE_OWNER = -2
 
-        // Horde colour: a sickly green, mixed into eaten cells by HORDE_TINT_SHARE so their digits stay readable.
-        private const val HORDE_R = 0.42f
-        private const val HORDE_G = 0.68f
-        private const val HORDE_B = 0.25f
+        /**
+         * Share of the palette's horde colour ([SpherePalette.horde]) mixed into the revealed colour of an
+         * eaten cell: enough to set it apart from revealed cells, little enough to keep its digits readable.
+         */
         private const val HORDE_TINT_SHARE = 0.4f
 
         /** The arrow to the horde shows while its head faces the viewer less than this (see [facing]). */

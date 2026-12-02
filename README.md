@@ -135,8 +135,9 @@ Wersje sprzed trudnych plansz pomijają ich wpisy w statystykach i w kopii zapas
 ## Statystyki i rekordy
 
 Po pierwszym ruchu wyjście z Gry losowej, Esencji, Zastygłej kuli, kampanii lub Pogoni oraz rozpoczęcie jej od nowa wymagają potwierdzenia. Taka przerwana gra liczy się jako przegrana.
-Wiersze Gry losowej i Esencji dla plansz ze ścianami i bez ścian oraz rekordy Zastygłej kuli liczą czas tylko z wygranych bez podpowiedzi i bez utraty życia.
-Gra losowa i Esencja mają osobne wiersze dla plansz ze ścianami i bez ścian. Starsze wyniki, których nie da się rozdzielić, pozostają w wierszu „wszystkie plansze” i liczą czas według starszych zasad.
+Wiersze Gry losowej i Esencji dla plansz ze ścianami i bez ścian oraz rekordy Zastygłej kuli liczą czas z każdej wygranej, także z podpowiedzią lub utraconym życiem. Gra, którą autopilot skończył przed pierwszym ruchem gracza, nie ma czasu. Ta sama zasada dotyczy rekordów gałęzi kampanii i najlepszego czasu z menu. Gwiazdki kampanii się nie zmieniają.
+Ekran Statystyk pokazuje też dział „Zombi — Pogoń” dla każdego rozmiaru (gry, wygrane, skuteczność, poziom następnej gry i najlepszy przetrwany poziom), pomoc w każdej karcie (wygrane z pomocą, użyte podpowiedzi, stracone życia) oraz listę 20 ostatnich gier.
+Gra losowa i Esencja mają osobne wiersze dla plansz ze ścianami i bez ścian. Wiersz „wszystkie plansze” zachowuje też gry sprzed wersji 0.8.1, których nie da się rozdzielić na plansze ze ścianami i bez ścian.
 
 ## Rozmiary planszy
 
@@ -218,7 +219,7 @@ Pasek pod przyciskiem menu (w poziomie: u góry, między kolumnami przycisków) 
 Każdy rozmiar ma własny poziom od 1 do 10. Pierwsza gra ma poziom 3.
 Wygrana podnosi poziom o jeden, przegrana go obniża. Po pierwszym ruchu wyjście z gry lub jej restart liczy się jako przegrana.
 Prędkość hordy zależy od poziomu i od Twojego tempa: mediany z ostatnich 10 wygranych zwykłych Gier losowych tego rozmiaru, bez Esencji i trudniejszych plansz (`ZombiePace`). Mnożnik rośnie od 0,40 na poziomie 1 do około 1,15 na poziomie 10, coraz mniejszymi krokami.
-Pogoń nie trafia do statystyk ani rekordów czasu. Jej poziomy trafiają do kopii wyników w pliku.
+Pogoń ma w statystykach własny dział, ale nie ustanawia rekordów czasu i nie liczy się w pozostałych wierszach. Jej poziomy trafiają do kopii wyników w pliku.
 
 Horda biegnie na zegarze gry. Stoi przed pierwszym ruchem, gdy aplikacja jest w tle i gdy otwarte są karty typów pól.
 Dlatego przycisk „?” znika po Twoim pierwszym ruchu.

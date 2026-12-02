@@ -30,12 +30,13 @@ class FrozenStatsTest {
     }
 
     @Test
-    fun frozenWinWithALostLifeCountsAsWonButSetsNoBestTime() {
+    fun frozenWinWithALostLifeCountsAsWonAndSetsTheBestTime() {
         val stats = GameStats.EMPTY.add(frozen(BoardSize.SMALL, won = true, time = 3_000L, livesLost = 1))
         val totals = stats.frozenTotals(BoardSize.SMALL)
         assertEquals(1, totals.played)
         assertEquals(1, totals.wins)
-        assertNull(totals.bestTimeMillis)
+        assertEquals(3_000L, totals.bestTimeMillis)
+        assertEquals(HelpTotals(games = 1, assistedWins = 1, hintsUsed = 0, livesLost = 1), stats.frozenHelp(BoardSize.SMALL))
     }
 
     @Test
