@@ -11,8 +11,7 @@ sealed class StatsKey {
      * Free games of [size] on boards of [hardness] ([FreeGameSpec.hardness]); each hardness is a row of
      * its own, so hard boards never set the records of plain ones. [walls] null is the row of every
      * board of the size and hardness, the row kept before boards with and without walls had rows of
-     * their own; true and false are those rows, whose best and average times count only unassisted wins
-     * ([GameRecord.unassisted]).
+     * their own; true and false are those rows.
      */
     data class FreeSize(val size: BoardSize, val hardness: Int = 0, val walls: Boolean? = null) : StatsKey() {
         init {
@@ -30,10 +29,7 @@ sealed class StatsKey {
         }
     }
 
-    /**
-     * Levels of [branch]; [Branch.TRUNK] counts as a branch of its own. Its best and average times
-     * count only unassisted wins ([GameRecord.unassisted]).
-     */
+    /** Levels of [branch]; [Branch.TRUNK] counts as a branch of its own. */
     data class CampaignBranch(val branch: Branch) : StatsKey()
 
     /**
@@ -153,9 +149,8 @@ data class GameRecord(
     }
 
     /**
-     * True when the player took no hint and lost no life. Only such a win counts for the best and
-     * average times of the rows of boards with and without walls, of the campaign branches and of the
-     * frozen puzzles.
+     * True when the player took no hint and lost no life. A win that is not counts in
+     * [HelpTotals.assistedWins]; for the best and average times it counts like any other win.
      */
     val unassisted: Boolean get() = livesLost == 0 && hintsUsed == 0
 }
@@ -197,9 +192,8 @@ data class StatsTotals(
     val currentStreak: Int = 0,
     val bestStreak: Int = 0,
     /**
-     * Wins without a time ([GameRecord.timeMillis] null), part of [wins]; in the rows that time only
-     * unassisted wins ([GameRecord.unassisted]) also the wins with a hint or a lost life. They count for
-     * [winRate] and the streaks, but not for [bestTimeMillis] or [averageWinMillis].
+     * Wins without a time ([GameRecord.timeMillis] null), part of [wins]. They count for [winRate] and
+     * the streaks, but not for [bestTimeMillis] or [averageWinMillis].
      */
     val untimedWins: Int = 0,
 ) {
@@ -254,25 +248,70 @@ data class StatsTotals(
 }
 
 /**
+ * How much help the games of one [StatsKey] took: over [games] games, [assistedWins] wins with a hint
+ * or a lost life (not [GameRecord.unassisted]), [hintsUsed] hints and [livesLost] lives in all.
+ *
+ * [games] can be fewer than [StatsTotals.played] of the same key: statistics written before these totals
+ * were kept get them counted from [GameStats.history], which holds only the last games, so they cover
+ * the last [games] games of the key ([GameStats.help]). [add] saturates: every field stops at
+ * [Int.MAX_VALUE], so none turns negative.
+ */
+data class HelpTotals(
+    val games: Int = 0,
+    val assistedWins: Int = 0,
+    val hintsUsed: Int = 0,
+    val livesLost: Int = 0,
+) {
+    /** Totals after one more [game], won or lost. */
+    fun add(game: GameRecord): HelpTotals = HelpTotals(
+        games = plus(games, 1),
+        assistedWins = if (game.won && !game.unassisted) plus(assistedWins, 1) else assistedWins,
+        hintsUsed = plus(hintsUsed, game.hintsUsed),
+        livesLost = plus(livesLost, game.livesLost),
+    )
+
+    /** True when some sequence of at least one game gives these totals; [GameStats.parse] skips the others. */
+    internal val isConsistent: Boolean
+        get() = games > 0 && assistedWins in 0..games && hintsUsed >= 0 && livesLost >= 0
+
+    companion object {
+        val EMPTY = HelpTotals()
+
+        private fun plus(count: Int, more: Int): Int = if (count > Int.MAX_VALUE - more) Int.MAX_VALUE else count + more
+    }
+}
+
+/**
  * The player's statistics. Immutable; [add] returns a new value.
  *
  * - [history]: the last [MAX_HISTORY] finished games, oldest first, for views of single games.
  * - totals per [StatsKey] ([totals]): every aggregate the statistics show. They are kept apart from
  *   [history] and only grow, so games played, wins, best time, average winning time and both streaks
  *   stay right after old games drop out of [history]. No aggregate is computed from [history], except
- *   the rows of boards with and without walls of statistics written before those rows existed.
+ *   the rows of boards with and without walls of statistics written before those rows existed, and
+ *   the rows [parse] counts again under the rule of every timed win (below).
+ * - help per [StatsKey] ([help]): the wins with a hint or a lost life and the hints and lives the games
+ *   took ([HelpTotals]). They grow with every game like the totals. Statistics written before they were
+ *   kept get them counted from [history], which may hold fewer games of the key than it has played;
+ *   [HelpTotals.games] says how many.
  *
  * A free game counts twice: in the row of every board of its size, hardness and mode ([GameMode.key])
  * and in the row of its walls ([GameMode.Free.wallsKey]). The row of every board keeps the rules it
  * always had, so versions that know only it go on counting the same way. The rows of walls start
  * empty, but when the [history] still holds every game of a row of every board, they are counted from
  * those games (the first [add] stores them); otherwise the games before them stay counted only in the
- * row of every board ([earlierGames]). Their best and average times, like those of the campaign
- * branches and the frozen puzzles, count only unassisted wins ([GameRecord.unassisted]); the rows of
- * every board count every win.
+ * row of every board ([earlierGames]).
+ *
+ * Every row counts every won game with a time ([GameRecord.timeMillis] not null) in its best and
+ * average times, with a hint or a lost life or not. Version 0.8.1 counted the wins with a hint or a
+ * lost life ([GameRecord.unassisted] false) in the rows of walls, of the campaign branches and of the
+ * frozen puzzles as wins without a time. Text without the entry `R,1` (below) was written by such a
+ * version or an earlier one, so [parse] counts each of those rows again from [history] when [history]
+ * still holds every game of the row; a row with games beyond [history] stays as it was stored.
  *
  * [serialize] and [parse] turn the statistics into one String and back, for simple key-value storage.
- * Entries are separated by ";" and fields by ",". The first entry is the format version, `V,1`. Then:
+ * Entries are separated by ";" and fields by ",". The first entry is the format version, `V,1`, and
+ * the second `R,1`: the rows of these statistics count every timed win in their times. Then:
  * - totals: `T,F,<BoardSize>`, `T,E,<BoardSize>` (the "Esencja" mode), `T,C,<Branch>` or
  *   `T,Z,<BoardSize>` (frozen puzzles), followed by played, wins, best time ([NO_VALUE] before the first
  *   timed win), sum of winning times, current streak and best streak, and then the untimed wins
@@ -281,6 +320,9 @@ data class StatsTotals(
  *   `T,EH,<BoardSize>,<hardness>` followed by the same values. The rows of boards with and without
  *   walls ([StatsKey.FreeSize.walls] not null), of any hardness, are `T,FW,<BoardSize>,<hardness>,<walls 1/0>`
  *   and `T,EW,<BoardSize>,<hardness>,<walls 1/0>` followed by the same values;
+ * - help: `H` and the same key fields as the totals of the key (for example `H,FW,<BoardSize>,<hardness>,<walls 1/0>`),
+ *   followed by [HelpTotals.games], [HelpTotals.assistedWins], [HelpTotals.hintsUsed] and
+ *   [HelpTotals.livesLost]; only for keys with stored totals;
  * - games, oldest first: `G,<finishedAt>,<won 1/0>,<timeMillis>,<livesLost>,<hintsUsed>`, followed by
  *   `F,<BoardSize>,<seed>,<rooms>,<walls 1/0>` for a free game, `E` and the same fields for a free game
  *   of the "Esencja" mode, `L,<level id>` for a campaign level or `Z,<BoardSize>,<seed>,<walls 1/0>` for
@@ -293,16 +335,28 @@ data class StatsTotals(
  * one field more than such a version accepts. Versions from before the rows of walls skip those rows
  * (two fields more than a plain row) and keep counting the row of every board. A game without a time ([GameRecord.timeMillis] null) has
  * [NO_VALUE] as its time; versions from before such games skip it, and the totals row with untimed wins.
+ * Every version skips entries of a tag it does not know, so earlier versions read text with `R` and `H`
+ * entries as before and drop those entries when they write the statistics again: the next [parse] then
+ * counts the rows again and the help from [history].
  */
 class GameStats private constructor(
     val history: List<GameRecord>,
     private val totalsByKey: Map<StatsKey, StatsTotals>,
+    private val helpByKey: Map<StatsKey, HelpTotals>,
 ) {
     /**
      * Rows of boards with and without walls counted from [history], for each row of every board that has
      * neither of them stored and whose games are all still in [history]; see [splitFromHistory].
      */
     private val historySplit: Map<StatsKey, StatsTotals> by lazy { splitFromHistory(history, totalsByKey) }
+
+    /**
+     * Help counted from [history] for each key with totals, stored or in [historySplit], but without
+     * stored help; see [helpFromHistory].
+     */
+    private val historyHelp: Map<StatsKey, HelpTotals> by lazy {
+        helpFromHistory(history, totalsByKey + historySplit, helpByKey.keys)
+    }
 
     /** True before the first recorded game. */
     val isEmpty: Boolean get() = totalsByKey.values.none { it.played > 0 }
@@ -349,18 +403,42 @@ class GameStats private constructor(
     fun frozenTotals(size: BoardSize, hard: Boolean = false): StatsTotals = totals(StatsKey.FrozenSize(size, hard))
 
     /**
-     * Statistics with [game] added at the end: the totals of its keys ([GameMode.keys]) grow, and the
-     * oldest game beyond [MAX_HISTORY] drops out. Rows of walls counted from the history are stored
-     * first, before the history can drop the games they come from.
+     * Help the games of [key] took; [HelpTotals.EMPTY] when no game of it was recorded. Its
+     * [HelpTotals.games] is below [StatsTotals.played] of [totals] when the help was counted from a
+     * [history] that no longer holds every game of the key: it then covers the last [HelpTotals.games]
+     * games.
+     */
+    fun help(key: StatsKey): HelpTotals = helpByKey[key] ?: historyHelp[key] ?: HelpTotals.EMPTY
+
+    /** Help of the free games of [size], of the "Esencja" mode when [essence], [hardness] and [walls] as in [freeTotals]. */
+    fun freeHelp(size: BoardSize, essence: Boolean, hardness: Int = 0, walls: Boolean? = null): HelpTotals =
+        help(if (essence) StatsKey.EssenceSize(size, hardness, walls) else StatsKey.FreeSize(size, hardness, walls))
+
+    /** Help of the levels of [branch]. */
+    fun help(branch: Branch): HelpTotals = help(StatsKey.CampaignBranch(branch))
+
+    /** Help of the frozen puzzles of [size], of the hard tier when [hard]. */
+    fun frozenHelp(size: BoardSize, hard: Boolean = false): HelpTotals = help(StatsKey.FrozenSize(size, hard))
+
+    /** The last [limit] games of [history], newest first; none for a [limit] below 1. */
+    fun recentGames(limit: Int): List<GameRecord> = history.takeLast(limit.coerceAtLeast(0)).reversed()
+
+    /**
+     * Statistics with [game] added at the end: the totals and the help of its keys ([GameMode.keys])
+     * grow, and the oldest game beyond [MAX_HISTORY] drops out. Rows of walls and help counted from the
+     * history are stored first, before the history can drop the games they come from.
      */
     fun add(game: GameRecord): GameStats {
         val updated = HashMap(totalsByKey)
         updated.putAll(historySplit)
+        val help = HashMap(helpByKey)
+        help.putAll(historyHelp)
         for (key in game.mode.keys) {
-            updated[key] = (updated[key] ?: StatsTotals.EMPTY).add(game.won, timeFor(key, game))
+            updated[key] = (updated[key] ?: StatsTotals.EMPTY).add(game.won, game.timeMillis)
+            help[key] = (help[key] ?: HelpTotals.EMPTY).add(game)
         }
         val kept = if (history.size >= MAX_HISTORY) history.subList(history.size - MAX_HISTORY + 1, history.size) else history
-        return GameStats(kept + game, updated)
+        return GameStats(kept + game, updated, help)
     }
 
     /**
@@ -380,7 +458,7 @@ class GameStats private constructor(
             updated[key] = t.copy(bestTimeMillis = millis)
             changed = true
         }
-        return if (changed) GameStats(history, updated) else this
+        return if (changed) GameStats(history, updated, helpByKey) else this
     }
 
     /**
@@ -405,13 +483,18 @@ class GameStats private constructor(
     }
 
     fun serialize(): String {
-        val entries = ArrayList<String>(1 + totalsByKey.size + history.size)
+        val entries = ArrayList<String>(2 + totalsByKey.size + helpByKey.size + history.size)
         entries.add(fields(VERSION_TAG, VERSION))
+        entries.add(fields(TIMES_TAG, ALL_WINS_TIMED))
         for ((key, t) in totalsByKey.entries.sortedBy { keyOrder(it.key) }) {
             val values = listOf(
                 t.played, t.wins, t.bestTimeMillis ?: NO_VALUE, t.winTimeSumMillis, t.currentStreak, t.bestStreak,
             ) + if (t.untimedWins > 0) listOf(t.untimedWins) else emptyList()
             entries.add((listOf(TOTALS_TAG) + keyFields(key) + values).joinToString(FIELD_SEPARATOR))
+        }
+        for ((key, h) in helpByKey.entries.sortedBy { keyOrder(it.key) }) {
+            val values = listOf(h.games, h.assistedWins, h.hintsUsed, h.livesLost)
+            entries.add((listOf(HELP_TAG) + keyFields(key) + values).joinToString(FIELD_SEPARATOR))
         }
         for (game in history) {
             val head = listOf(
@@ -423,9 +506,10 @@ class GameStats private constructor(
     }
 
     override fun equals(other: Any?): Boolean =
-        other is GameStats && other.history == history && other.totalsByKey == totalsByKey
+        other is GameStats && other.history == history && other.totalsByKey == totalsByKey &&
+            other.helpByKey == helpByKey
 
-    override fun hashCode(): Int = 31 * history.hashCode() + totalsByKey.hashCode()
+    override fun hashCode(): Int = 31 * (31 * history.hashCode() + totalsByKey.hashCode()) + helpByKey.hashCode()
 
     override fun toString(): String = "GameStats(${serialize()})"
 
@@ -436,13 +520,21 @@ class GameStats private constructor(
         /** Format version [serialize] writes and [parse] reads. */
         const val VERSION = 1
 
+        /**
+         * Value of the `R` entry [serialize] writes: every row counts every timed win in its times. Text
+         * without it gets those rows counted again from the history in [parse].
+         */
+        private const val ALL_WINS_TIMED = 1
+
         /** Field written for a missing best time. */
         const val NO_VALUE = "-"
 
         private const val ENTRY_SEPARATOR = ";"
         private const val FIELD_SEPARATOR = ","
         private const val VERSION_TAG = "V"
+        private const val TIMES_TAG = "R"
         private const val TOTALS_TAG = "T"
+        private const val HELP_TAG = "H"
         private const val GAME_TAG = "G"
         private const val FREE_TAG = "F"
         private const val ESSENCE_TAG = "E"
@@ -455,7 +547,7 @@ class GameStats private constructor(
         private const val WALLS_FREE_TAG = "FW"
         private const val WALLS_ESSENCE_TAG = "EW"
 
-        val EMPTY = GameStats(emptyList(), emptyMap())
+        val EMPTY = GameStats(emptyList(), emptyMap(), emptyMap())
 
         /**
          * Reads the output of [serialize]. Never throws.
@@ -465,10 +557,16 @@ class GameStats private constructor(
          *   that is not a number or out of its type's range, a negative value, a free game with rooms
          *   but no walls, a hardness [GameMode.Free] or [StatsKey.FreeSize] does not allow, totals of
          *   no games, or totals no sequence of games gives are skipped.
-         * - When a key has totals twice, the last ones count.
+         * - When a key has totals or help twice, the last ones count.
+         * - Without the entry `R,1` ([ALL_WINS_TIMED]), each stored row of walls, campaign branch or
+         *   frozen size whose games the kept history holds all of ([StatsTotals.played] of them) is
+         *   counted again from those games, so every timed win counts in its times; see [timedByAllWins].
          * - A key with games in the history but no usable totals gets totals counted from those games;
          *   the rows of boards with and without walls are counted from the history only as [totals]
          *   tells.
+         * - Help of a key without totals, stored or counted from the history, is skipped, and so is
+         *   help of more games than its totals have played or of more assisted wins than its totals
+         *   have wins. A key with totals but no usable help gets it counted from the history ([help]).
          * - Beyond [MAX_HISTORY] games only the last ones are kept.
          */
         fun parse(text: String?): GameStats {
@@ -476,32 +574,45 @@ class GameStats private constructor(
             val entries = text.split(ENTRY_SEPARATOR).map { entry -> entry.split(FIELD_SEPARATOR).map { it.trim() } }
             if (entries.first() != listOf(VERSION_TAG, VERSION.toString())) return EMPTY
             val totals = HashMap<StatsKey, StatsTotals>()
+            val help = HashMap<StatsKey, HelpTotals>()
             val history = ArrayList<GameRecord>()
+            var allWinsTimed = false
             for (fields in entries.drop(1)) {
                 when (fields[0]) {
+                    TIMES_TAG -> if (fields == listOf(TIMES_TAG, ALL_WINS_TIMED.toString())) allWinsTimed = true
                     TOTALS_TAG -> parseTotals(fields)?.let { (key, t) -> totals[key] = t }
+                    HELP_TAG -> parseHelp(fields)?.let { (key, h) -> help[key] = h }
                     GAME_TAG -> parseGame(fields)?.let { history.add(it) }
                 }
             }
+            val kept = if (history.size > MAX_HISTORY) history.subList(history.size - MAX_HISTORY, history.size).toList() else history
+            if (!allWinsTimed) totals.putAll(timedByAllWins(kept, totals))
             val keysWithoutTotals = history.map { it.mode.key }.filter { it !in totals }.toSet()
             for (key in keysWithoutTotals) {
                 totals[key] = history.filter { it.mode.key == key }
-                    .fold(StatsTotals.EMPTY) { t, game -> t.add(game.won, timeFor(key, game)) }
+                    .fold(StatsTotals.EMPTY) { t, game -> t.add(game.won, game.timeMillis) }
+            }
+            help.entries.removeAll { (key, h) ->
+                val t = totals[key]
+                t == null || h.games > t.played || h.assistedWins > t.wins
             }
             if (totals.isEmpty() && history.isEmpty()) return EMPTY
-            val kept = if (history.size > MAX_HISTORY) history.subList(history.size - MAX_HISTORY, history.size).toList() else history
-            return GameStats(kept, totals)
+            return GameStats(kept, totals, help)
+        }
+
+        /**
+         * Fields of [keyFields] a key of [kind] has: the kind and the name, for the rows of hard boards
+         * their hardness, and for the rows of walls the hardness and the walls.
+         */
+        private fun keySize(kind: String): Int = when (kind) {
+            HARD_FREE_TAG, HARD_ESSENCE_TAG -> 3
+            WALLS_FREE_TAG, WALLS_ESSENCE_TAG -> 4
+            else -> 2
         }
 
         private fun parseTotals(fields: List<String>): Pair<StatsKey, StatsTotals>? {
             if (fields.size < 2) return null
-            // The kind and the name, for the rows of hard boards their hardness, and for the rows of
-            // walls the hardness and the walls.
-            val keySize = when (fields[1]) {
-                HARD_FREE_TAG, HARD_ESSENCE_TAG -> 3
-                WALLS_FREE_TAG, WALLS_ESSENCE_TAG -> 4
-                else -> 2
-            }
+            val keySize = keySize(fields[1])
             // Six values, and a seventh, the untimed wins, only when there are any.
             if (fields.size != 1 + keySize + 6 && fields.size != 1 + keySize + 7) return null
             val key = parseKey(fields.subList(1, 1 + keySize)) ?: return null
@@ -519,6 +630,21 @@ class GameStats private constructor(
             }
             val totals = StatsTotals(played, wins, best, sum, current, bestStreak, untimed)
             return if (totals.played > 0 && totals.isConsistent) key to totals else null
+        }
+
+        /**
+         * Reads an `H` entry: the key fields as in a totals entry, then games, assisted wins, hints used
+         * and lives lost. Null for a wrong field count, a value that is not an Int, or help no sequence of
+         * games gives ([HelpTotals.isConsistent]).
+         */
+        private fun parseHelp(fields: List<String>): Pair<StatsKey, HelpTotals>? {
+            if (fields.size < 2) return null
+            val keySize = keySize(fields[1])
+            if (fields.size != 1 + keySize + 4) return null
+            val key = parseKey(fields.subList(1, 1 + keySize)) ?: return null
+            val v = fields.subList(1 + keySize, fields.size).map { it.toIntOrNull() ?: return null }
+            val help = HelpTotals(games = v[0], assistedWins = v[1], hintsUsed = v[2], livesLost = v[3])
+            return if (help.isConsistent) key to help else null
         }
 
         /** Reads the fields of [keyFields]; null for an unknown kind, name or a hardness not allowed. */
@@ -562,21 +688,58 @@ class GameStats private constructor(
             else -> false
         }
 
-        /**
-         * Time [game] adds to the totals of [key]: its own time, but none for a win with a hint or a lost
-         * life ([GameRecord.unassisted]) in the rows of walls, of the campaign branches and of the frozen
-         * puzzles, so such a win counts as won and in the streaks, but never in a best or average time.
-         * The rows of every board keep counting every win, as versions before 0.8.1 did.
-         */
-        private fun timeFor(key: StatsKey, game: GameRecord): Long? {
-            val unassistedOnly = isWallsRow(key) || key is StatsKey.CampaignBranch || key is StatsKey.FrozenSize
-            return if (unassistedOnly && !game.unassisted) null else game.timeMillis
+        /** Games of [history] per key they count in ([GameMode.keys]), oldest first. */
+        private fun gamesByKey(history: List<GameRecord>): Map<StatsKey, List<GameRecord>> {
+            val result = HashMap<StatsKey, MutableList<GameRecord>>()
+            for (game in history) {
+                for (key in game.mode.keys) result.getOrPut(key) { ArrayList() }.add(game)
+            }
+            return result
         }
 
         /**
-         * Rows of boards with and without walls counted from [history] with [timeFor], for each row of
-         * every board in [totals] that has neither row of walls there and whose games [history] holds
-         * all of ([StatsTotals.played] of them). For statistics written before those rows existed, and
+         * Rows of [totals] that version 0.8.1 timed by other rules, counted again from [history] so every
+         * timed win counts in their best and average times: each row of walls, of a campaign branch or of
+         * a frozen size whose games [history] holds all of ([StatsTotals.played] of them). The history
+         * keeps the real time of every game. Other rows, and rows with games beyond [history], are left
+         * out.
+         */
+        private fun timedByAllWins(history: List<GameRecord>, totals: Map<StatsKey, StatsTotals>): Map<StatsKey, StatsTotals> {
+            val result = HashMap<StatsKey, StatsTotals>()
+            val gamesByKey = gamesByKey(history)
+            for ((key, t) in totals) {
+                if (!isWallsRow(key) && key !is StatsKey.CampaignBranch && key !is StatsKey.FrozenSize) continue
+                val games = gamesByKey[key] ?: continue
+                if (games.size != t.played) continue
+                result[key] = games.fold(StatsTotals.EMPTY) { s, game -> s.add(game.won, game.timeMillis) }
+            }
+            return result
+        }
+
+        /**
+         * Help of each key of [totals] not in [stored], counted from its last games in [history]: at most
+         * [StatsTotals.played] of them, so the help never covers more games than the totals. Keys without
+         * a game in [history] are left out.
+         */
+        private fun helpFromHistory(
+            history: List<GameRecord>,
+            totals: Map<StatsKey, StatsTotals>,
+            stored: Set<StatsKey>,
+        ): Map<StatsKey, HelpTotals> {
+            val result = HashMap<StatsKey, HelpTotals>()
+            val gamesByKey = gamesByKey(history)
+            for ((key, t) in totals) {
+                if (key in stored) continue
+                val games = gamesByKey[key]?.takeLast(t.played)?.takeIf { it.isNotEmpty() } ?: continue
+                result[key] = games.fold(HelpTotals.EMPTY) { h, game -> h.add(game) }
+            }
+            return result
+        }
+
+        /**
+         * Rows of boards with and without walls counted from [history], for each row of every board in
+         * [totals] that has neither row of walls there and whose games [history] holds all of
+         * ([StatsTotals.played] of them). For statistics written before those rows existed, and
          * for those an older version wrote again without them.
          */
         private fun splitFromHistory(history: List<GameRecord>, totals: Map<StatsKey, StatsTotals>): Map<StatsKey, StatsTotals> {
@@ -588,7 +751,7 @@ class GameStats private constructor(
                 if (totals.keys.any { isWallsRow(it) && allBoardsKeyOf(it) == key }) continue
                 for (game in games) {
                     val wallsKey = (game.mode as GameMode.Free).wallsKey
-                    result[wallsKey] = (result[wallsKey] ?: StatsTotals.EMPTY).add(game.won, timeFor(wallsKey, game))
+                    result[wallsKey] = (result[wallsKey] ?: StatsTotals.EMPTY).add(game.won, game.timeMillis)
                 }
             }
             return result

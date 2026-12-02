@@ -77,7 +77,7 @@ class HardStatsTest {
             stats.history.map { it.mode },
         )
         assertTrue(stats.history.all { (it.mode as GameMode.Free).hardness == 0 })
-        assertEquals(old, stats.serialize())
+        assertEquals(old.replaceFirst("V,1;", "V,1;R,1;"), stats.serialize())
     }
 
     @Test

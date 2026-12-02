@@ -159,6 +159,13 @@ class SpherePalette(
      * 3:1 or more against that cell.
      */
     val unownedMine: Int,
+    /**
+     * Zombie pursuit: the horde colour. The renderer mixes it into the revealed colour of every cell the
+     * horde has eaten and fills the arrow to the horde with it; the screens use it for the advantage bar
+     * and the zombie card. Light themes need a darker, more saturated green than dark themes, so that
+     * eaten cells stand apart from their near-white revealed cells while the digits stay readable on them.
+     */
+    val horde: Rgb,
 ) {
     init {
         require(covered.size >= 2) { "at least two covered colours" }
