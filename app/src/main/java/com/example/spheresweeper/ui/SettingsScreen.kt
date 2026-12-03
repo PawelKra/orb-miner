@@ -1,5 +1,8 @@
 package com.example.spheresweeper.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,6 +42,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.spheresweeper.R
+import com.example.spheresweeper.logic.AppLanguage
+import com.example.spheresweeper.logic.AppLanguages
 import com.example.spheresweeper.logic.SaveBackup
 import com.example.spheresweeper.ui.theme.GameTheme
 import com.example.spheresweeper.ui.theme.GameThemes
@@ -84,9 +90,9 @@ internal fun rememberBackupActions(vm: GameViewModel): BackupActions {
 }
 
 /**
- * Settings: flags by long press, vibrations, the theme and the results backup. A wide landscape page
- * shows the switches and the backup on the left and the themes on the right. [backup] opens the file
- * pickers of [rememberBackupActions].
+ * Settings: flags by long press, vibrations, the app language, the theme and the results backup. A wide
+ * landscape page shows the switches, the language and the backup on the left and the themes on the
+ * right. [backup] opens the file pickers of [rememberBackupActions].
  */
 @Composable
 internal fun SettingsScreen(vm: GameViewModel, backup: BackupActions) {
@@ -96,6 +102,8 @@ internal fun SettingsScreen(vm: GameViewModel, backup: BackupActions) {
                 left = {
                     SettingSwitches(vm)
                     Spacer(Modifier.height(16.dp))
+                    LanguagePicker()
+                    Spacer(Modifier.height(16.dp))
                     BackupButtons(backup)
                 },
                 right = { ThemePicker(selected = vm.theme, onSelect = { vm.updateTheme(it) }) },
@@ -103,6 +111,8 @@ internal fun SettingsScreen(vm: GameViewModel, backup: BackupActions) {
         } else {
             PageColumn {
                 SettingSwitches(vm)
+                Spacer(Modifier.height(16.dp))
+                LanguagePicker()
                 Spacer(Modifier.height(16.dp))
                 ThemePicker(selected = vm.theme, onSelect = { vm.updateTheme(it) })
                 Spacer(Modifier.height(16.dp))
@@ -168,6 +178,64 @@ private fun BackupButtons(backup: BackupActions) {
         modifier = Modifier.fillMaxWidth(),
         primary = false,
     )
+}
+
+/**
+ * App language choice: "System", which follows the phone, then every language of [AppLanguages.all]
+ * named in its own language. The chips form a radio group; a choice recreates the activity in the new
+ * language at once ([AppLocale.choose]), and that recreation also reads the choice afresh.
+ */
+@Composable
+private fun LanguagePicker() {
+    val colors = themeColors
+    val context = LocalContext.current
+    val chosen = remember(context) { AppLocale.chosen(context) }
+    Text(
+        text = stringResource(R.string.setting_language),
+        style = MaterialTheme.typography.titleMedium,
+        color = colors.textPrimary,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp),
+    )
+    Text(
+        text = stringResource(R.string.setting_language_desc),
+        style = MaterialTheme.typography.bodySmall,
+        color = colors.textSecondary,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, bottom = 8.dp),
+    )
+    val options: List<AppLanguage?> = listOf<AppLanguage?>(null) + AppLanguages.all
+    val systemName = stringResource(R.string.language_system)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectableGroup(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for (row in options.chunked(LANGUAGE_COLUMNS)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (language in row) {
+                    ChoiceChip(
+                        text = language?.endonym ?: systemName,
+                        selected = language == chosen,
+                        onClick = { context.findActivity()?.let { AppLocale.choose(it, language) } },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                // A short last row keeps the chip width of the full rows.
+                for (k in row.size until LANGUAGE_COLUMNS) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** The activity behind [this] context, or null when there is none. */
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 /** Message shown for [result]. */
@@ -305,6 +373,9 @@ private fun RadioMark(selected: Boolean, color: Color, ring: Color) {
         if (selected) drawCircle(color, radius = r * 0.5f)
     }
 }
+
+/** Language chips per row in the settings. */
+private const val LANGUAGE_COLUMNS = 3
 
 /** Theme tiles per row in the settings. */
 private const val THEME_COLUMNS = 2

@@ -515,7 +515,7 @@ class GameStats private constructor(
 
     companion object {
         /** Finished games kept in [history]; older ones drop out, their totals stay. */
-        const val MAX_HISTORY = 500
+        const val MAX_HISTORY = 2000
 
         /** Format version [serialize] writes and [parse] reads. */
         const val VERSION = 1

@@ -261,6 +261,28 @@ class GamePreferences(context: Context) {
 
     private fun bestKey(size: BoardSize): String = KEY_BEST_PREFIX + size.name
 
+    /**
+     * App language chosen in the settings, stored as a language tag; no value means the app follows the
+     * system. It is read before the activity has resources (`attachBaseContext`), so it works on a bare
+     * [Context] and skips the start-up work of [GamePreferences]. Android 13 and newer keep the choice in
+     * the system instead ([com.example.spheresweeper.ui.AppLocale]); there this holds a value only until
+     * it is handed over. It is a property of the device, so the backup file leaves it out.
+     */
+    object Language {
+        fun read(context: Context): String? = prefsOf(context).getString(KEY_APP_LANGUAGE, null)
+
+        fun write(context: Context, tag: String?) = prefsOf(context).edit {
+            if (tag == null) remove(KEY_APP_LANGUAGE) else putString(KEY_APP_LANGUAGE, tag)
+        }
+
+        private fun prefsOf(context: Context): SharedPreferences {
+            // In attachBaseContext the application context can still be missing; the base context then
+            // opens the same file.
+            val app = context.applicationContext ?: context
+            return app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        }
+    }
+
     private companion object {
         const val PREFS_NAME = "sphere_sweeper"
         const val KEY_FLAG_BY_LONG_PRESS = "flag_by_long_press"
@@ -282,6 +304,7 @@ class GamePreferences(context: Context) {
         const val KEY_ZOMBIE_PROGRESS = "zombie_progress"
         const val KEY_ZOMBIE_SIZE = "zombie_size"
         const val KEY_ZOMBIE_PURSUIT = "zombie_pursuit"
+        const val KEY_APP_LANGUAGE = "app_language"
         const val NO_TIME = -1L
     }
 }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Language choice in the settings; the languages themselves are named in their own language (AppLanguages). -->
+    <string name="setting_language">Language</string>
+    <string name="setting_language_desc">“System” uses the language of the phone.</string>
+    <string name="language_system">System</string>
+</resources>
