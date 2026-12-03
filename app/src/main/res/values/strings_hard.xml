@@ -6,8 +6,6 @@
     <string name="hard_level_2">Trudne</string>
     <string name="hard_level_3">Bardzo trudne</string>
     <string name="hard_boards_desc">Trudniejsze plansze częściej wymagają połączenia dwóch liczb albo licznika min, a Bardzo trudne także trzech liczb naraz. Dalej bez zgadywania. Osobne rekordy. Bez planszy Maleńkiej.</string>
-    <!-- Statistics section of hard boards: the section name, then the hardness, e.g. "Gra losowa — Trudne". -->
-    <string name="stats_hard_section">%1$s — %2$s</string>
     <!-- Result card of a game on a hard board: the hardness, e.g. "Plansze: Trudne". -->
     <string name="result_hardness">Plansze: %1$s</string>
     <string name="how_to_hard_title">Trudne plansze</string>

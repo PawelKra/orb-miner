@@ -3,30 +3,175 @@
     <string name="stats_title">Statystyki</string>
     <string name="stats_empty_title">Brak statystyk</string>
     <string name="stats_empty">Skończ pierwszą grę, wygraną albo przegraną. Statystyki pojawią się tutaj. Gra przerwana po pierwszym ruchu liczy się jako przegrana.</string>
-    <string name="stats_section_empty">Brak ukończonych gier</string>
-    <string name="stats_games_wins">gry: %1$d · wygrane: %2$d</string>
-    <string name="stats_win_rate">%1$d%%</string>
-    <string name="stats_win_rate_desc">Skuteczność: %1$d%%</string>
     <string name="stats_average">Średni czas wygranej</string>
     <string name="stats_streak">Obecna seria</string>
     <string name="stats_best_streak">Najdłuższa seria</string>
     <string name="stats_no_value">–</string>
     <string name="stats_with_walls">%1$s · ze ścianami</string>
     <string name="stats_without_walls">%1$s · bez ścian</string>
-    <string name="stats_all_boards">%1$s · wszystkie plansze, z grami sprzed 0.8.1</string>
-    <string name="stats_record_rule">Rekord i średni czas liczą każdą wygraną. Gra, którą autopilot skończył przed Twoim pierwszym ruchem, nie ma czasu.</string>
     <string name="stats_record_wins">wygrane z czasem: %1$d z %2$d</string>
-    <string name="stats_help">wygrane z pomocą: %1$d · podpowiedzi: %2$d · stracone życia: %3$d</string>
     <string name="stats_help_recent">pomoc liczona tylko z ostatnich gier: %1$d z %2$d</string>
     <string name="stats_zombie_next_level">Poziom następnej gry</string>
-    <string name="stats_zombie_level_value">%1$d z %2$d</string>
     <string name="stats_zombie_best_level">Najlepszy przetrwany poziom</string>
     <string name="stats_recent_section">Ostatnie gry</string>
     <string name="stats_result_won">wygrana</string>
     <string name="stats_result_lost">przegrana</string>
-    <string name="stats_recent_time">czas: %1$s</string>
     <string name="stats_recent_hints">podpowiedzi: %1$d</string>
     <string name="stats_recent_lives">stracone życia: %1$d</string>
+    <!-- A won game the autopilot finished before the first move has no time. -->
+    <string name="stats_untimed">bez czasu</string>
+
+    <!-- Overview: summary -->
+    <string name="stats_summary_title">Podsumowanie</string>
+    <string name="stats_kpi_games">Gry</string>
+    <string name="stats_kpi_win_rate">Skuteczność</string>
+    <string name="stats_kpi_unassisted">Bez pomocy</string>
+    <string name="stats_kpi_last_30_days">30 dni: %1$s</string>
+    <string name="stats_kpi_last_games">ostatnie %1$d: %2$d%%</string>
+    <string name="stats_kpi_before">wcześniej %1$d%%</string>
+    <string name="stats_kpi_last_wins">%1$d ost. wygranych</string>
+    <!-- Pace headline: %1$d boards got faster of %2$d compared; the plural follows %2$d. -->
+    <plurals name="stats_pace_faster">
+        <item quantity="one">Szybciej niż miesiąc temu na %1$d z %2$d planszy</item>
+        <item quantity="few">Szybciej niż miesiąc temu na %1$d z %2$d plansz</item>
+        <item quantity="many">Szybciej niż miesiąc temu na %1$d z %2$d plansz</item>
+        <item quantity="other">Szybciej niż miesiąc temu na %1$d z %2$d planszy</item>
+    </plurals>
+    <plurals name="stats_pace_none">
+        <item quantity="one">Tempo bez poprawy na %1$d planszy</item>
+        <item quantity="few">Tempo bez poprawy na %1$d planszach</item>
+        <item quantity="many">Tempo bez poprawy na %1$d planszach</item>
+        <item quantity="other">Tempo bez poprawy na %1$d planszy</item>
+    </plurals>
+    <string name="stats_pace_rule">Gra losowa, plansze Zwykłe. Mediana %1$d ostatnich wygranych wobec %1$d ostatnich sprzed %2$d dni. ▼ = krótszy czas.</string>
+    <string name="stats_pace_empty_title">Tempo: za mało danych</string>
+    <string name="stats_pace_empty">Porównanie pojawi się, gdy na jednej planszy będzie po %1$d wygranych z ostatnich %2$d dni i sprzed nich.</string>
+    <string name="stats_summary_rule">Gry i skuteczność od początku, bez Zombi. Liczby pod nimi i tempo z historii.</string>
+
+    <!-- Overview: modes -->
+    <string name="stats_modes_title">Tryby</string>
+    <plurals name="stats_games_count">
+        <item quantity="one">%1$s gra</item>
+        <item quantity="few">%1$s gry</item>
+        <item quantity="many">%1$s gier</item>
+        <item quantity="other">%1$s gry</item>
+    </plurals>
+    <plurals name="stats_wins_count">
+        <item quantity="one">%1$d wygrana</item>
+        <item quantity="few">%1$d wygrane</item>
+        <item quantity="many">%1$d wygranych</item>
+        <item quantity="other">%1$d wygranej</item>
+    </plurals>
+    <!-- Mode headline: board size and time, e.g. "mediana Średnia 02:41". -->
+    <string name="stats_mode_median">mediana %1$s %2$s</string>
+    <string name="stats_mode_record">rekord %1$s %2$s</string>
+    <string name="stats_mode_campaign">ukończone poziomy %1$d/%2$d</string>
+    <string name="stats_mode_zombie">najlepszy poziom %1$d z %2$d · %3$s</string>
+    <string name="stats_mode_no_games">brak gier</string>
+    <string name="stats_spark_few">mało gier (%1$d)</string>
+    <string name="stats_spark_no_history">bez historii</string>
+    <string name="stats_modes_rule">Wygrane: odsetek wygranych od początku. Trend: skuteczność w oknie %1$d gier z historii, skala 0–100%%.</string>
+    <string name="stats_recent_more">Pokaż 20</string>
+    <string name="stats_recent_less">Pokaż mniej</string>
+    <string name="stats_sources_title">Skąd liczby.</string>
+    <string name="stats_sources_rule">Gry, wygrane, rekordy i serie liczę od pierwszej gry (pełna kropka). Mediany, trendy i rozkłady wymagają pojedynczych gier, więc liczę je z historii: ostatnich %1$d gier (pusta kropka).</string>
+
+    <!-- Source of a card's numbers, next to its title -->
+    <string name="stats_src_all">od początku</string>
+    <plurals name="stats_src_history">
+        <item quantity="one">ostatnia %1$s gra</item>
+        <item quantity="few">ostatnie %1$s gry</item>
+        <item quantity="many">ostatnie %1$s gier</item>
+        <item quantity="other">ostatnie %1$s gry</item>
+    </plurals>
+    <string name="stats_src_history_empty">historia pusta</string>
+
+    <!-- Table columns -->
+    <string name="stats_col_wins">wygrane</string>
+    <string name="stats_col_trend">trend</string>
+    <string name="stats_col_games">gry</string>
+    <string name="stats_col_median">mediana</string>
+    <string name="stats_col_best">rekord</string>
+    <string name="stats_col_diff">różnica</string>
+    <string name="stats_col_board">Plansza</string>
+    <string name="stats_col_branch">Gałąź</string>
+    <string name="stats_col_unassisted">bez pom.</string>
+    <string name="stats_col_completed">ukończ.</string>
+    <string name="stats_col_level">Poziom</string>
+    <string name="stats_col_tries">próby</string>
+    <string name="stats_col_best_time">najlepszy</string>
+    <string name="stats_col_zombie_level">poziom</string>
+    <string name="stats_cell_wins">Wygrane</string>
+
+    <!-- Group and size screens -->
+    <string name="stats_filter_walls_all">Wszystkie</string>
+    <string name="stats_filter_walls_on">Ze ścianami</string>
+    <string name="stats_filter_walls_off">Bez ścian</string>
+    <string name="stats_group_empty">Brak ukończonych gier w tym wyborze.</string>
+    <string name="stats_boards_title">Plansze</string>
+    <string name="stats_boards_rule">Gry, wygrane i rekord od początku. Mediana: %1$d ostatnich wygranych z historii (od %2$d).</string>
+    <string name="stats_untimed_rule">Wygrane bez czasu (autopilot skończył przed Twoim ruchem): %1$d. Nie liczą się do czasów.</string>
+    <string name="stats_time_title">Czas wygranej</string>
+    <string name="stats_legend_win">wygrana</string>
+    <string name="stats_legend_median">mediana %1$d wygranych</string>
+    <string name="stats_legend_records">kolejne rekordy</string>
+    <string name="stats_time_few">Za mało wygranych na wykres (potrzeba %1$d): %2$s.</string>
+    <string name="stats_time_few_size">Za mało wygranych na wykres: %1$d z %2$d.</string>
+    <string name="stats_recent_median">Mediana ostatnich: %1$s.</string>
+    <string name="stats_time_rule">Każda plansza ma własną skalę czasu od zera. Z prawej: ostatnia mediana (wyżej) i rekord (niżej).</string>
+    <string name="stats_record_before_history">Rekord %1$s padł przed początkiem historii, linia rekordu zaczyna się od niego.</string>
+    <string name="stats_spread_title">Równość tempa</string>
+    <string name="stats_spread_rule">Ostatnie %1$d wygranych na planszy, kreska = mediana. Węższa chmura = równiejsze tempo. Skala logarytmiczna, więc szerokość chmur można porównać między planszami.</string>
+    <string name="stats_spread_older">starsze %1$d</string>
+    <string name="stats_spread_recent">ostatnie %1$d</string>
+    <string name="stats_spread_pair_rule">Pierwsze i ostatnie %1$d wygranych w historii. Pasek = środkowa połowa czasów, kreska = mediana. Węższy pasek = równiejsze tempo.</string>
+    <string name="stats_rate_title">Skuteczność i samodzielność</string>
+    <string name="stats_rate_line">Skuteczność</string>
+    <string name="stats_rate_window">okno %1$d gier</string>
+    <string name="stats_self_line">Wygrane bez pomocy</string>
+    <string name="stats_self_window">okno %1$d wygranych</string>
+    <string name="stats_rate_few">Linia skuteczności pojawi się po %1$d grach. W historii: %2$d.</string>
+    <string name="stats_self_few">Linia wygranych bez pomocy pojawi się po %1$d wygranych. W historii: %2$d.</string>
+    <string name="stats_self_rule">Bez pomocy: bez podpowiedzi i bez straconego życia. Każdy punkt liczy ostatnie gry przed tym dniem.</string>
+    <string name="stats_loss_title">Kiedy przegrywasz</string>
+    <string name="stats_loss_head_split">ostatnich przegranych przychodzi w pierwszej ćwierci typowego czasu (wcześniej %1$d%%)</string>
+    <string name="stats_loss_head">z %1$d przegranych przychodzi w pierwszej ćwierci typowego czasu</string>
+    <!-- Five bin labels separated by ", " (comma and space). -->
+    <string name="stats_loss_bins">do ¼, ¼–½, ½–¾, ¾–1, dłużej</string>
+    <string name="stats_loss_axis">moment przegranej, część typowego czasu wygranej</string>
+    <string name="stats_loss_rule_split">Typowy czas: mediana wygranych na tej samej planszy i poziomie. Przegrane dzielę na starszą i nowszą połowę.</string>
+    <string name="stats_loss_rule">Typowy czas: mediana wygranych na tej samej planszy i poziomie. Porównanie starszych i ostatnich przegranych pojawi się od %1$d przegranych.</string>
+    <string name="stats_loss_few">Za mało przegranych z czasem: %1$d z %2$d.</string>
+    <string name="stats_difficulty_title">Trudność i ściany</string>
+    <string name="stats_difficulty_levels">Poziomy trudności · wszystkie plansze ze ścianami i bez</string>
+    <string name="stats_difficulty_walls">Ściany · poziom %1$s</string>
+    <string name="stats_walls_on_short">ze ścianami</string>
+    <string name="stats_walls_off_short">bez ścian</string>
+    <string name="stats_difficulty_levels_empty">Zagraj na drugim poziomie trudności tej samej planszy, a pojawi się porównanie.</string>
+    <string name="stats_difficulty_walls_empty">Brak gier ze ścianami i bez ścian na tej samej planszy.</string>
+    <string name="stats_difficulty_rule">Gry i wygrane od początku, mediana z historii. Różnica: mediana wobec planszy Zwykłej albo bez ścian; plus = wolniej.</string>
+    <string name="stats_tiers_title">Zwykła i Trudna</string>
+    <string name="stats_tiers_empty">Zagraj łamigłówkę Zwykłą i Trudną na tej samej planszy, a pojawi się porównanie.</string>
+    <string name="stats_tiers_rule">Gry i wygrane od początku, mediana z historii. Różnica: mediana Trudnej wobec Zwykłej.</string>
+    <string name="stats_unassisted_line">Wygrane bez pomocy: %1$d z %2$d · podpowiedzi: %3$d · stracone życia: %4$d</string>
+
+    <!-- Campaign and zombie screens -->
+    <string name="stats_branches_title">Gałęzie</string>
+    <string name="stats_branches_rule">Bez pom.: wygrane bez podpowiedzi i bez straconego życia. Ukończ.: poziomy wygrane choć raz.</string>
+    <string name="stats_campaign_no_time">Kampania nie ma wykresu czasu: każdy poziom jest inny, więc czasy z różnych poziomów nie dają się porównać. Najlepsze czasy poziomów są w gałęzi.</string>
+    <string name="stats_campaign_empty">Brak ukończonych poziomów kampanii.</string>
+    <string name="stats_levels_title">Poziomy</string>
+    <string name="stats_levels_rule">Pogrubione: poziom z największą liczbą prób.</string>
+    <string name="stats_branch_no_history">Brak gier tej gałęzi w historii.</string>
+    <string name="stats_zombie_no_history">Pogoń zapisuje tylko sumy na planszę, bez listy gier, więc tu nie ma wykresów w czasie.</string>
+    <string name="stats_zombie_empty">Brak rozegranych pogoni.</string>
+    <string name="stats_zombie_meter_desc">Poziom następnej gry: %1$d z %2$d, najlepszy przetrwany poziom: %3$d</string>
+
+    <!-- Screen reader descriptions of the charts -->
+    <string name="stats_desc_time">Czas wygranej, %1$s: ostatnia mediana %2$s, rekord %3$s</string>
+    <string name="stats_desc_share">%1$s: ostatnio %2$s</string>
+    <string name="stats_desc_spread_row">%1$s: mediana %2$s, środkowa połowa %3$s–%4$s</string>
+
     <string name="game_leave_title">Przerwać grę?</string>
     <string name="game_counts_as_lost">Gra jest w toku, więc policzy się jako przegrana.</string>
     <string name="game_keep_playing">Graj dalej</string>

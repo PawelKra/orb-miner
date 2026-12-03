@@ -272,6 +272,27 @@ Pliki TTF pochodzą z Google Fonts, a teksty licencji leżą w `app/src/main/ass
 - EB Garamond — The EB Garamond Project Authors, `eb_garamond_ofl.txt`,
 - Crimson Pro — The Crimson Pro Project Authors, `crimson_pro_ofl.txt`.
 
+## Języki
+
+Gra mówi po polsku i po angielsku. Język wybierzesz na ekranie „Ustawienia”, w części „Język”.
+Opcja „Systemowy” (domyślna) bierze język z ustawień telefonu. Nazwy języków są zawsze w ich własnym brzmieniu: „Polski”, „English”.
+Wybór działa od razu, a gra go zapamiętuje.
+
+Od Androida 13 wybór trafia do systemowego ustawienia języka aplikacji (`LocaleManager`).
+Ten sam wybór widać więc w ustawieniach telefonu, w części „Języki aplikacji”, i tam też można go zmienić.
+Na starszych wersjach gra zapisuje wybór we własnych ustawieniach i nakłada język na ekran aktywności przy każdym starcie.
+Kod obu ścieżek leży w `ui/AppLocale.kt` i nie wymaga dodatkowych bibliotek.
+
+### Jak dodać język
+
+1. Utwórz katalog `app/src/main/res/values-<tag>/` z tłumaczeniem wszystkich plików `strings*.xml` z `res/values/`.
+   `<tag>` to kod języka, np. `de`. Każdy tekst musi mieć tę samą nazwę co w `res/values/`.
+2. Dopisz wpis `AppLanguage("<tag>", "<nazwa języka w tym języku>")` do listy `AppLanguages.all` w pliku `app/src/main/java/com/example/spheresweeper/logic/AppLanguages.kt`.
+   Kolejność listy to kolejność w ustawieniach, zaraz po opcji „Systemowy”.
+3. Dopisz linię `<locale android:name="<tag>" />` do pliku `app/src/main/res/xml/locales_config.xml`.
+
+Polski leży w `res/values/`, więc to on jest językiem zapasowym dla tekstów bez tłumaczenia.
+
 ## Wersje narzędzi
 
 | Narzędzie | Wersja |

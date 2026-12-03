@@ -3,30 +3,165 @@
     <string name="stats_title">Statistics</string>
     <string name="stats_empty_title">No statistics yet</string>
     <string name="stats_empty">Finish your first game, won or lost, and the statistics appear here. A game you leave after your first move counts as lost.</string>
-    <string name="stats_section_empty">No finished games</string>
-    <string name="stats_games_wins">games: %1$d · wins: %2$d</string>
-    <string name="stats_win_rate">%1$d%%</string>
-    <string name="stats_win_rate_desc">Win rate: %1$d%%</string>
     <string name="stats_average">Average winning time</string>
     <string name="stats_streak">Current streak</string>
     <string name="stats_best_streak">Best streak</string>
     <string name="stats_no_value">–</string>
     <string name="stats_with_walls">%1$s · with walls</string>
     <string name="stats_without_walls">%1$s · without walls</string>
-    <string name="stats_all_boards">%1$s · all boards, with games before 0.8.1</string>
-    <string name="stats_record_rule">Best and average times count every win. A game the autopilot finished before your first move has no time.</string>
     <string name="stats_record_wins">wins with a time: %1$d of %2$d</string>
-    <string name="stats_help">wins with help: %1$d · hints: %2$d · lives lost: %3$d</string>
     <string name="stats_help_recent">help counted over recent games only: %1$d of %2$d</string>
     <string name="stats_zombie_next_level">Next game level</string>
-    <string name="stats_zombie_level_value">%1$d of %2$d</string>
     <string name="stats_zombie_best_level">Best survived level</string>
     <string name="stats_recent_section">Recent games</string>
     <string name="stats_result_won">won</string>
     <string name="stats_result_lost">lost</string>
-    <string name="stats_recent_time">time: %1$s</string>
     <string name="stats_recent_hints">hints: %1$d</string>
     <string name="stats_recent_lives">lives lost: %1$d</string>
+    <!-- A won game the autopilot finished before the first move has no time. -->
+    <string name="stats_untimed">no time</string>
+
+    <!-- Overview: summary -->
+    <string name="stats_summary_title">Summary</string>
+    <string name="stats_kpi_games">Games</string>
+    <string name="stats_kpi_win_rate">Win rate</string>
+    <string name="stats_kpi_unassisted">Without help</string>
+    <string name="stats_kpi_last_30_days">30 days: %1$s</string>
+    <string name="stats_kpi_last_games">last %1$d: %2$d%%</string>
+    <string name="stats_kpi_before">before %1$d%%</string>
+    <string name="stats_kpi_last_wins">last %1$d wins</string>
+    <!-- Pace headline: %1$d boards got faster of %2$d compared; the plural follows %2$d. -->
+    <plurals name="stats_pace_faster">
+        <item quantity="one">Faster than a month ago on %1$d of %2$d board</item>
+        <item quantity="other">Faster than a month ago on %1$d of %2$d boards</item>
+    </plurals>
+    <plurals name="stats_pace_none">
+        <item quantity="one">No faster on %1$d board</item>
+        <item quantity="other">No faster on %1$d boards</item>
+    </plurals>
+    <string name="stats_pace_rule">Random game, Normal boards. Median of the last %1$d wins against the last %1$d from before %2$d days ago. ▼ = shorter time.</string>
+    <string name="stats_pace_empty_title">Pace: not enough data</string>
+    <string name="stats_pace_empty">The comparison appears once one board has %1$d wins from the last %2$d days and %1$d from before.</string>
+    <string name="stats_summary_rule">Games and win rate since the start, without Zombie. The numbers under them and the pace come from history.</string>
+
+    <!-- Overview: modes -->
+    <string name="stats_modes_title">Modes</string>
+    <plurals name="stats_games_count">
+        <item quantity="one">%1$s game</item>
+        <item quantity="other">%1$s games</item>
+    </plurals>
+    <plurals name="stats_wins_count">
+        <item quantity="one">%1$d win</item>
+        <item quantity="other">%1$d wins</item>
+    </plurals>
+    <!-- Mode headline: board size and time, e.g. "median Medium 02:41". -->
+    <string name="stats_mode_median">median %1$s %2$s</string>
+    <string name="stats_mode_record">best %1$s %2$s</string>
+    <string name="stats_mode_campaign">completed levels %1$d/%2$d</string>
+    <string name="stats_mode_zombie">best level %1$d of %2$d · %3$s</string>
+    <string name="stats_mode_no_games">no games</string>
+    <string name="stats_spark_few">few games (%1$d)</string>
+    <string name="stats_spark_no_history">no history</string>
+    <string name="stats_modes_rule">Wins: share of games won since the start. Trend: win rate over windows of %1$d games from history, scale 0–100%%.</string>
+    <string name="stats_recent_more">Show 20</string>
+    <string name="stats_recent_less">Show fewer</string>
+    <string name="stats_sources_title">Where the numbers come from.</string>
+    <string name="stats_sources_rule">Games, wins, records and streaks count from your first game (filled dot). Medians, trends and spreads need single games, so they come from history: your last %1$d games (hollow dot).</string>
+
+    <!-- Source of a card's numbers, next to its title -->
+    <string name="stats_src_all">since the start</string>
+    <plurals name="stats_src_history">
+        <item quantity="one">last %1$s game</item>
+        <item quantity="other">last %1$s games</item>
+    </plurals>
+    <string name="stats_src_history_empty">history empty</string>
+
+    <!-- Table columns -->
+    <string name="stats_col_wins">wins</string>
+    <string name="stats_col_trend">trend</string>
+    <string name="stats_col_games">games</string>
+    <string name="stats_col_median">median</string>
+    <string name="stats_col_best">best</string>
+    <string name="stats_col_diff">change</string>
+    <string name="stats_col_board">Board</string>
+    <string name="stats_col_branch">Branch</string>
+    <string name="stats_col_unassisted">no help</string>
+    <string name="stats_col_completed">done</string>
+    <string name="stats_col_level">Level</string>
+    <string name="stats_col_tries">tries</string>
+    <string name="stats_col_best_time">best</string>
+    <string name="stats_col_zombie_level">level</string>
+    <string name="stats_cell_wins">Wins</string>
+
+    <!-- Group and size screens -->
+    <string name="stats_filter_walls_all">All</string>
+    <string name="stats_filter_walls_on">With walls</string>
+    <string name="stats_filter_walls_off">Without walls</string>
+    <string name="stats_group_empty">No finished games for this choice.</string>
+    <string name="stats_boards_title">Boards</string>
+    <string name="stats_boards_rule">Games, wins and best since the start. Median: last %1$d wins from history (from %2$d on).</string>
+    <string name="stats_untimed_rule">Wins without a time (the autopilot finished before your move): %1$d. They don\'t count in times.</string>
+    <string name="stats_time_title">Winning time</string>
+    <string name="stats_legend_win">win</string>
+    <string name="stats_legend_median">median of %1$d wins</string>
+    <string name="stats_legend_records">successive bests</string>
+    <string name="stats_time_few">Too few wins for a chart (%1$d needed): %2$s.</string>
+    <string name="stats_time_few_size">Too few wins for a chart: %1$d of %2$d.</string>
+    <string name="stats_recent_median">Recent median: %1$s.</string>
+    <string name="stats_time_rule">Each board has its own time scale from zero. On the right: latest median (upper) and best (lower).</string>
+    <string name="stats_record_before_history">Your best %1$s was set before the history starts, so the best line starts at it.</string>
+    <string name="stats_spread_title">Steady pace</string>
+    <string name="stats_spread_rule">Last %1$d wins per board, tick = median. A narrower cloud = a steadier pace. Log scale, so cloud widths compare across boards.</string>
+    <string name="stats_spread_older">older %1$d</string>
+    <string name="stats_spread_recent">recent %1$d</string>
+    <string name="stats_spread_pair_rule">First and last %1$d wins in history. Band = middle half of the times, tick = median. A narrower band = a steadier pace.</string>
+    <string name="stats_rate_title">Win rate and self-reliance</string>
+    <string name="stats_rate_line">Win rate</string>
+    <string name="stats_rate_window">window of %1$d games</string>
+    <string name="stats_self_line">Wins without help</string>
+    <string name="stats_self_window">window of %1$d wins</string>
+    <string name="stats_rate_few">The win-rate line appears after %1$d games. In history: %2$d.</string>
+    <string name="stats_self_few">The without-help line appears after %1$d wins. In history: %2$d.</string>
+    <string name="stats_self_rule">Without help: no hint and no life lost. Each point counts the games just before that day.</string>
+    <string name="stats_loss_title">When you lose</string>
+    <string name="stats_loss_head_split">of recent losses come in the first quarter of the typical time (before: %1$d%%)</string>
+    <string name="stats_loss_head">of %1$d losses come in the first quarter of the typical time</string>
+    <!-- Five bin labels separated by ", " (comma and space). -->
+    <string name="stats_loss_bins">up to ¼, ¼–½, ½–¾, ¾–1, longer</string>
+    <string name="stats_loss_axis">moment of the loss, share of the typical winning time</string>
+    <string name="stats_loss_rule_split">Typical time: median win on the same board and level. Losses split into an older and a newer half.</string>
+    <string name="stats_loss_rule">Typical time: median win on the same board and level. Older vs recent losses appear from %1$d losses on.</string>
+    <string name="stats_loss_few">Too few timed losses: %1$d of %2$d.</string>
+    <string name="stats_difficulty_title">Difficulty and walls</string>
+    <string name="stats_difficulty_levels">Hardness levels · all boards, with and without walls</string>
+    <string name="stats_difficulty_walls">Walls · %1$s level</string>
+    <string name="stats_walls_on_short">with walls</string>
+    <string name="stats_walls_off_short">without walls</string>
+    <string name="stats_difficulty_levels_empty">Play a second hardness level on the same board to see a comparison.</string>
+    <string name="stats_difficulty_walls_empty">No games with and without walls on the same board.</string>
+    <string name="stats_difficulty_rule">Games and wins since the start, median from history. Difference: median against Normal or without walls; plus = slower.</string>
+    <string name="stats_tiers_title">Normal and Hard</string>
+    <string name="stats_tiers_empty">Play a Normal and a Hard puzzle on the same board to see a comparison.</string>
+    <string name="stats_tiers_rule">Games and wins since the start, median from history. Difference: Hard median against Normal.</string>
+    <string name="stats_unassisted_line">Wins without help: %1$d of %2$d · hints: %3$d · lives lost: %4$d</string>
+
+    <!-- Campaign and zombie screens -->
+    <string name="stats_branches_title">Branches</string>
+    <string name="stats_branches_rule">No help: wins without a hint or a lost life. Done: levels won at least once.</string>
+    <string name="stats_campaign_no_time">The campaign has no time chart: levels differ, so their times don\'t compare. Each level\'s best time is in its branch.</string>
+    <string name="stats_campaign_empty">No finished campaign levels.</string>
+    <string name="stats_levels_title">Levels</string>
+    <string name="stats_levels_rule">Bold: the level with the most tries.</string>
+    <string name="stats_branch_no_history">No games of this branch in the history.</string>
+    <string name="stats_zombie_no_history">Pursuit keeps only totals per board, no list of games, so there are no charts over time here.</string>
+    <string name="stats_zombie_empty">No pursuits played.</string>
+    <string name="stats_zombie_meter_desc">Next game level: %1$d of %2$d, best survived level: %3$d</string>
+
+    <!-- Screen reader descriptions of the charts -->
+    <string name="stats_desc_time">Winning time, %1$s: latest median %2$s, best %3$s</string>
+    <string name="stats_desc_share">%1$s: latest %2$s</string>
+    <string name="stats_desc_spread_row">%1$s: median %2$s, middle half %3$s–%4$s</string>
+
     <string name="game_leave_title">Leave the game?</string>
     <string name="game_counts_as_lost">The game is under way, so it will count as lost.</string>
     <string name="game_keep_playing">Keep playing</string>

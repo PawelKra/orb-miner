@@ -1,5 +1,6 @@
 package com.example.spheresweeper
 
+import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
@@ -20,6 +21,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.spheresweeper.data.GamePreferences
+import com.example.spheresweeper.ui.AppLocale
 import com.example.spheresweeper.ui.CampaignScreen
 import com.example.spheresweeper.ui.FreePlayScreen
 import com.example.spheresweeper.ui.FrozenScreen
@@ -30,17 +32,23 @@ import com.example.spheresweeper.ui.MatchScreen
 import com.example.spheresweeper.ui.MenuScreen
 import com.example.spheresweeper.ui.Screen
 import com.example.spheresweeper.ui.SettingsScreen
-import com.example.spheresweeper.ui.StatsScreen
 import com.example.spheresweeper.ui.ZombieRestoreFailedDialog
 import com.example.spheresweeper.ui.ZombieScreen
 import com.example.spheresweeper.ui.rememberBackupActions
+import com.example.spheresweeper.ui.stats.StatsScreen
 import com.example.spheresweeper.ui.theme.GameTheme
 import com.example.spheresweeper.ui.theme.GameThemes
 import com.example.spheresweeper.ui.theme.SphereSweeperTheme
 
 class MainActivity : ComponentActivity() {
 
+    /** Before Android 13 the activity shows the app language chosen in the settings ([AppLocale.wrap]). */
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocale.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        AppLocale.handOverStoredChoice(this)
         // Transparent bars from the first frame, with icons matching the stored theme.
         applySystemBars(GameThemes.byId(GamePreferences(this).themeId))
         super.onCreate(savedInstanceState)
@@ -90,6 +98,7 @@ class MainActivity : ComponentActivity() {
                                 stats = vm.stats,
                                 bestTimes = vm.bestTimes,
                                 zombieProgress = vm.zombieProgress,
+                                campaignProgress = vm.progress,
                                 onBack = { vm.backToMenu() },
                             )
                             Screen.FREE_PLAY -> FreePlayScreen(vm)
